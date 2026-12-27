@@ -1,0 +1,168 @@
+import 'dart:math' as math;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vibe_deck/games/dominoes_game.dart';
+
+void main() {
+  List<DominoPlayer> makePlayers(int count) {
+    return List.generate(
+      count,
+      (i) => DominoPlayer(
+        id: 'p$i',
+        name: 'Player ${i + 1}',
+        avatarId: 'cyber_fox',
+      ),
+    );
+  }
+
+  group('DominoesEngine (Double-Six)', () {
+    test('generates all 28 unique tiles summing to 168 pips', () {
+      final set = DominoesEngine.generateDoubleSixSet();
+      expect(set.length, 28);
+      expect(set.toSet().length, 28);
+      final totalPips = set.fold(0, (sum, tile) => sum + tile.pipSum);
+      expect(totalPips, 168);
+    });
+
+    test(
+      'deals expected hand sizes and boneyard counts for 2, 3, and 4 players',
+      () {
+        final two = DominoesEngine(
+          players: makePlayers(2),
+          random: math.Random(1),
+        );
+        expect(two.players.every((p) => p.hand.length == 7), isTrue);
+        expect(two.boneyard.length, 14);
+
+        final three = DominoesEngine(
+          players: makePlayers(3),
+          random: math.Random(2),
+        );
+        expect(three.players.every((p) => p.hand.length == 5), isTrue);
+        expect(three.boneyard.length, 13);
+
+        final four = DominoesEngine(
+          players: makePlayers(4),
+          random: math.Random(3),
+        );
+        expect(four.players.every((p) => p.hand.length == 5), isTrue);
+        expect(four.boneyard.length, 8);
+      },
+    );
+
+    test(
+      'matches left/right ends and flips PlacedDomino orientation accurately',
+      () {
+        final players = makePlayers(2);
+        final engine = DominoesEngine(
+          players: players,
+          random: math.Random(10),
+        );
+
+        // Force deterministic hands for orientation verification.
+        players[0].hand
+          ..clear()
+          ..addAll([const DominoTile(2, 5), const DominoTile(1, 2)]);
+        players[1].hand
+          ..clear()
+          ..addAll([const DominoTile(5, 6), const DominoTile(0, 3)]);
+        engine.boneyard.clear();
+        engine.currentPlayerIndex = 0;
+
+        // First tile [2|5].
+        expect(
+          engine.placeTile(0, const DominoTile(2, 5), ChainEndSide.right),
+          isTrue,
+        );
+        expect(engine.leftEnd, 2);
+        expect(engine.rightEnd, 5);
+
+        // Player 1 plays [5|6] on right -> display [5|6], right end becomes 6.
+        expect(
+          engine.placeTile(1, const DominoTile(5, 6), ChainEndSide.right),
+          isTrue,
+        );
+        expect(engine.leftEnd, 2);
+        expect(engine.rightEnd, 6);
+        expect(engine.boardChain.last.displayLeft, 5);
+        expect(engine.boardChain.last.displayRight, 6);
+
+        // Player 0 plays [1|2] on left -> display [1|2], left end becomes 1 and empties hand!
+        expect(
+          engine.placeTile(0, const DominoTile(1, 2), ChainEndSide.left),
+          isTrue,
+        );
+        expect(engine.boardChain.first.displayLeft, 1);
+        expect(engine.boardChain.first.displayRight, 2);
+        expect(engine.isRoundOver, isTrue);
+        expect(engine.winnerIndex, 0);
+        expect(engine.winReason, DominoWinReason.emptyHand);
+        // Opponent holds [0|3] -> 3 pips, minimum award is 5.
+        expect(engine.lastRoundPoints, 5);
+        expect(players[0].score, 5);
+      },
+    );
+
+    test('allows drawing from boneyard and blocks passing while boneyard has tiles', () {
+      final players = makePlayers(2);
+      final engine = DominoesEngine(players: players, random: math.Random(5));
+      engine.currentPlayerIndex = 0;
+      engine.boardChain.add(
+        const PlacedDomino(
+          tile: DominoTile(6, 6),
+          displayLeft: 6,
+          displayRight: 6,
+          placedBy: 'seed',
+        ),
+      );
+      engine.leftEnd = 6;
+      engine.rightEnd = 6;
+      players[0].hand
+        ..clear()
+        ..add(const DominoTile(1, 2));
+      engine.boneyard
+        ..clear()
+        ..add(const DominoTile(3, 6));
+
+      expect(engine.passTurn(0), isFalse);
+      final drawn = engine.drawFromBoneyard(0);
+      expect(drawn, const DominoTile(3, 6));
+      expect(engine.boneyard, isEmpty);
+      expect(engine.playerHasPlayableTile(0), isTrue);
+    });
+
+    test('resolves blocked board in favor of lowest remaining pip count', () {
+      final players = makePlayers(2);
+      final engine = DominoesEngine(players: players, random: math.Random(9));
+      engine.currentPlayerIndex = 0;
+      engine.boneyard.clear();
+      engine.boardChain.add(
+        const PlacedDomino(
+          tile: DominoTile(6, 6),
+          displayLeft: 6,
+          displayRight: 6,
+          placedBy: 'seed',
+        ),
+      );
+      engine.leftEnd = 6;
+      engine.rightEnd = 6;
+
+      // Neither player holds a 6.
+      players[0].hand
+        ..clear()
+        ..addAll([const DominoTile(4, 5)]); // 9 pips
+      players[1].hand
+        ..clear()
+        ..addAll([const DominoTile(1, 1)]); // 2 pips -> winner!
+
+      expect(engine.passTurn(0), isTrue);
+      expect(engine.currentPlayerIndex, 1);
+      expect(engine.passTurn(1), isTrue);
+      expect(engine.isRoundOver, isTrue);
+      expect(engine.winReason, DominoWinReason.blockedBoard);
+      expect(engine.winnerIndex, 1);
+      expect(engine.lastRoundPoints, 9);
+      expect(players[1].score, 9);
+    });
+  });
+}
