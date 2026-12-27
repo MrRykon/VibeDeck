@@ -164,5 +164,87 @@ void main() {
       expect(engine.lastRoundPoints, 9);
       expect(players[1].score, 9);
     });
+
+    test('awards All-Fives bonus when open ends sum to a multiple of 5', () {
+      final players = makePlayers(2);
+      final engine = DominoesEngine(
+        players: players,
+        random: math.Random(11),
+        allFivesEnabled: true,
+      );
+      engine.currentPlayerIndex = 0;
+      engine.boneyard.clear();
+      players[0].hand
+        ..clear()
+        ..addAll([const DominoTile(5, 5), const DominoTile(1, 2)]);
+      players[1].hand
+        ..clear()
+        ..addAll([const DominoTile(5, 0), const DominoTile(3, 4)]);
+
+      // First tile [5|5] (double-5 counts as 10 pips).
+      expect(
+        engine.placeTile(0, const DominoTile(5, 5), ChainEndSide.right),
+        isTrue,
+      );
+      expect(engine.computeAllFivesPoints(), 10);
+      expect(engine.lastAllFivesBonus, 10);
+      expect(players[0].score, 10);
+
+      // Next tile [5|0] leaves leftEnd=5 and rightEnd=0 -> sum 5.
+      expect(
+        engine.placeTile(1, const DominoTile(5, 0), ChainEndSide.right),
+        isTrue,
+      );
+      expect(engine.lastAllFivesBonus, 5);
+      expect(players[1].score, 5);
+    });
+
+    test('Tactical Pro bot prefers a move that scores an All-Fives bonus', () {
+      final players = [
+        DominoPlayer(
+          id: 'bot',
+          name: 'VoltBot',
+          avatarId: 'vibe_bot',
+          isBot: true,
+          botDifficulty: BotDifficulty.tacticalPro,
+        ),
+        DominoPlayer(id: 'human', name: 'Alex', avatarId: 'cyber_fox'),
+      ];
+      final engine = DominoesEngine(
+        players: players,
+        random: math.Random(12),
+        allFivesEnabled: true,
+      );
+      engine.currentPlayerIndex = 0;
+      engine.boneyard.clear();
+      engine.boardChain.add(
+        const PlacedDomino(
+          tile: DominoTile(2, 6),
+          displayLeft: 2,
+          displayRight: 6,
+          placedBy: 'seed',
+        ),
+      );
+      engine.leftEnd = 2;
+      engine.rightEnd = 6;
+
+      // [6|3] -> ends (2, 3) sum=5 (bonus 5!). [2|4] -> ends (4, 6) sum=10 (bonus 10!).
+      // [6|1] -> ends (2, 1) sum=3 (bonus 0).
+      players[0].hand
+        ..clear()
+        ..addAll([
+          const DominoTile(6, 1),
+          const DominoTile(6, 3),
+          const DominoTile(2, 4),
+        ]);
+
+      final chosen = engine.pickBotMove(
+        0,
+        difficulty: BotDifficulty.tacticalPro,
+      );
+      expect(chosen, isNotNull);
+      expect(chosen!.tile, const DominoTile(2, 4));
+      expect(chosen.side, ChainEndSide.left);
+    });
   });
 }

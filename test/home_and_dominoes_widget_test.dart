@@ -2,22 +2,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vibe_deck/games/charades_game.dart';
+import 'package:vibe_deck/games/dominoes_game.dart';
 import 'package:vibe_deck/games/never_have_i_ever_game.dart';
 import 'package:vibe_deck/games/trivia_game.dart';
 import 'package:vibe_deck/main.dart';
+import 'package:vibe_deck/models/player_profile.dart';
 import 'package:vibe_deck/services/deck_manager_service.dart';
+import 'package:vibe_deck/services/device_vault_service.dart';
 import 'package:vibe_deck/services/firebase_party_service.dart';
 import 'package:vibe_deck/services/profile_storage_service.dart';
 import 'package:vibe_deck/widgets/ad_banner_slot.dart';
 
 void main() {
   Future<
-    ({ProfileStorageService profileService, DeckManagerService deckManager})
+    ({
+      ProfileStorageService profileService,
+      DeckManagerService deckManager,
+      DeviceVaultService deviceVault,
+    })
   >
-  buildServices() async {
+  buildServices({InMemoryDeviceVaultBackend? backend}) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final profileService = ProfileStorageService(prefs);
+    final deviceVault = DeviceVaultService(
+      backend ?? InMemoryDeviceVaultBackend(),
+    );
+    final profileService = ProfileStorageService(
+      prefs,
+      deviceVault: deviceVault,
+    );
     final deckManager = DeckManagerService(
       prefs,
       builtInDecks: [
@@ -26,7 +39,11 @@ void main() {
         ...TriviaGame.builtInDecks,
       ],
     );
-    return (profileService: profileService, deckManager: deckManager);
+    return (
+      profileService: profileService,
+      deckManager: deckManager,
+      deviceVault: deviceVault,
+    );
   }
 
   testWidgets(
@@ -39,6 +56,7 @@ void main() {
           profileService: services.profileService,
           deckManager: services.deckManager,
           partyService: FirebasePartyService.instance,
+          skipIntro: true,
         ),
       );
       await tester.pumpAndSettle();
@@ -56,6 +74,7 @@ void main() {
 
       expect(find.text('HOST PARTY ROOM'), findsOneWidget);
       expect(find.text('JOIN BY CODE'), findsOneWidget);
+      expect(find.text('🎡 VIBE SPIN'), findsOneWidget);
       expect(find.byType(AdBannerSlot), findsOneWidget);
     },
   );
@@ -70,6 +89,7 @@ void main() {
           profileService: services.profileService,
           deckManager: services.deckManager,
           partyService: FirebasePartyService.instance,
+          skipIntro: true,
         ),
       );
       await tester.pumpAndSettle();
@@ -109,6 +129,7 @@ void main() {
         profileService: services.profileService,
         deckManager: services.deckManager,
         partyService: FirebasePartyService.instance,
+        skipIntro: true,
       ),
     );
     await tester.pumpAndSettle();
@@ -117,13 +138,173 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Pass & Play (1 Phone)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Party Room (Online)'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Party Room (Online)'), findsOneWidget);
 
-    await tester.tap(find.text('START PASS & PLAY'));
+    final startBtn = find.text('START PASS & PLAY');
+    await tester.scrollUntilVisible(
+      startBtn,
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(startBtn);
+    await tester.tap(startBtn);
     await tester.pumpAndSettle();
 
     expect(find.text('PLAY FIRST TILE'), findsOneWidget);
     expect(find.text('BONEYARD: 14'), findsOneWidget);
     expect(find.byType(AdBannerSlot), findsNothing);
   });
+
+  testWidgets(
+    'First-time launch plays Loading screen then Welcome profile setup',
+    (tester) async {
+      final services = await buildServices();
+
+      await tester.pumpWidget(
+        VibeDeckApp(
+          profileService: services.profileService,
+          deckManager: services.deckManager,
+          partyService: FirebasePartyService.instance,
+        ),
+      );
+
+      expect(find.text('DEVICE-LINKED • NON-TRANSFERABLE'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      expect(find.text('CREATE DEVICE PROFILE'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'CyberAce');
+      final createBtn = find.text('CREATE DEVICE PROFILE');
+      await tester.ensureVisible(createBtn);
+      await tester.tap(createBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('CyberAce'), findsOneWidget);
+      expect(find.text('HOST PARTY ROOM'), findsOneWidget);
+      expect(services.profileService.profile.displayName, 'CyberAce');
+    },
+  );
+
+  testWidgets(
+    'Reinstall recognizes device profile and restores old profile with points',
+    (tester) async {
+      final services = await buildServices();
+      await services.profileService.createNewDeviceProfile(
+        displayName: 'CyberAce',
+        avatarId: 'cyber_fox',
+      );
+      await services.profileService.recordGameResult(
+        mode: GameSessionMode.partyRoom,
+        gameId: DominoesGame.gameId,
+        won: true,
+        pointsEarned: 55,
+      );
+
+      await services.profileService.simulateReinstallReset();
+
+      await tester.pumpWidget(
+        VibeDeckApp(
+          profileService: services.profileService,
+          deckManager: services.deckManager,
+          partyService: FirebasePartyService.instance,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('DEVICE RECOGNIZED!'), findsOneWidget);
+      final restoreBtn = find.text('USE OLD PROFILE (CYBERACE)');
+      expect(restoreBtn, findsOneWidget);
+      await tester.ensureVisible(restoreBtn);
+      await tester.tap(restoreBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('CyberAce'), findsOneWidget);
+      expect(find.text('55'), findsOneWidget);
+      expect(
+        services.profileService.profile.achievements,
+        contains('comeback_legend'),
+      );
+    },
+  );
+
+  testWidgets(
+    'Reinstall can replace old device profile and subsequent reinstall recognizes the new one',
+    (tester) async {
+      final services = await buildServices();
+      await services.profileService.createNewDeviceProfile(
+        displayName: 'CyberAce',
+        avatarId: 'cyber_fox',
+      );
+      await services.profileService.recordGameResult(
+        mode: GameSessionMode.partyRoom,
+        gameId: DominoesGame.gameId,
+        won: true,
+        pointsEarned: 40,
+      );
+
+      await services.profileService.simulateReinstallReset();
+
+      await tester.pumpWidget(
+        VibeDeckApp(
+          profileService: services.profileService,
+          deckManager: services.deckManager,
+          partyService: FirebasePartyService.instance,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final newProfileBtn = find.text('CREATE NEW PROFILE (REPLACES OLD)');
+      await tester.ensureVisible(newProfileBtn);
+      await tester.tap(newProfileBtn);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'FreshVibe');
+      final replaceBtn = find.text('REPLACE WITH NEW PROFILE');
+      await tester.ensureVisible(replaceBtn);
+      await tester.tap(replaceBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('FreshVibe'), findsOneWidget);
+      expect(find.text('0'), findsOneWidget);
+      expect(services.profileService.profile.displayName, 'FreshVibe');
+      expect(services.profileService.profile.globalLifetimePoints, 0);
+
+      // Next reinstall should recognize FreshVibe, not CyberAce.
+      final nextStatus = await services.profileService.simulateReinstallReset();
+      expect(nextStatus.mode, OnboardingMode.reinstallRecognized);
+      expect(nextStatus.recognizedProfile?.displayName, 'FreshVibe');
+      expect(nextStatus.recognizedProfile?.globalLifetimePoints, 0);
+    },
+  );
+
+  testWidgets(
+    'Vibe Spin wheel opens from Home Hub and completes bounded spin',
+    (tester) async {
+      final services = await buildServices();
+
+      await tester.pumpWidget(
+        VibeDeckApp(
+          profileService: services.profileService,
+          deckManager: services.deckManager,
+          partyService: FirebasePartyService.instance,
+          skipIntro: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('🎡 VIBE SPIN'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('SPIN THE VIBE WHEEL!'), findsOneWidget);
+      await tester.tap(find.text('SPIN THE VIBE WHEEL!'));
+      await tester.pumpAndSettle();
+
+      // After spin finishes, button resets and a winner description card is displayed.
+      expect(find.text('SPIN THE VIBE WHEEL!'), findsOneWidget);
+    },
+  );
 }

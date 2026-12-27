@@ -59,3 +59,7 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    implementation("com.google.android.gms:play-services-auth-blockstore:16.4.0")
+}

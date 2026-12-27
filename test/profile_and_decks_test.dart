@@ -10,6 +10,7 @@ import 'package:vibe_deck/models/party_room.dart';
 import 'package:vibe_deck/models/player_profile.dart';
 import 'package:vibe_deck/services/ad_manager.dart';
 import 'package:vibe_deck/services/deck_manager_service.dart';
+import 'package:vibe_deck/services/device_vault_service.dart';
 import 'package:vibe_deck/services/firebase_party_service.dart';
 import 'package:vibe_deck/services/profile_storage_service.dart';
 
@@ -255,6 +256,104 @@ void main() {
       expect(deckManager.getCustomPrompts(CharadesGame.gameId).length, 1);
       expect(await deckManager.removeCustomPrompt(prompt.id), isTrue);
       expect(deckManager.getCustomPrompts(CharadesGame.gameId), isEmpty);
+    });
+  });
+
+  group('DeviceVaultService, Ranks, Skins & Achievements', () {
+    test('supports firstTime -> active -> reinstall restore -> reinstall replace chaining', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final vault = DeviceVaultService(
+        InMemoryDeviceVaultBackend(fingerprint: '99ff00aa11bb22cc'),
+      );
+      final service = ProfileStorageService(prefs, deviceVault: vault);
+
+      final first = await service.checkOnboardingState();
+      expect(first.mode, OnboardingMode.firstTime);
+      expect(first.deviceTag, 'VD-99FF-00AA');
+
+      await service.createNewDeviceProfile(
+        displayName: 'NeonHost',
+        avatarId: 'party_king',
+        vibeTitle: 'Chain Architect',
+      );
+      expect(
+        (await service.checkOnboardingState()).mode,
+        OnboardingMode.returningActive,
+      );
+
+      await service.recordGameResult(
+        mode: GameSessionMode.partyRoom,
+        gameId: DominoesGame.gameId,
+        won: true,
+        pointsEarned: 35,
+      );
+      expect(service.profile.achievements, contains('device_linked'));
+      expect(service.profile.achievements, contains('first_party_win'));
+
+      final reinstall1 = await service.simulateReinstallReset();
+      expect(reinstall1.mode, OnboardingMode.reinstallRecognized);
+      expect(reinstall1.recognizedProfile?.displayName, 'NeonHost');
+      expect(reinstall1.recognizedProfile?.globalLifetimePoints, 35);
+
+      await service.restoreRecognizedProfile(reinstall1.recognizedProfile!);
+      expect(service.profile.achievements, contains('comeback_legend'));
+      expect(service.profile.globalLifetimePoints, 35);
+
+      final reinstall2 = await service.simulateReinstallReset();
+      expect(reinstall2.mode, OnboardingMode.reinstallRecognized);
+      expect(reinstall2.recognizedProfile?.displayName, 'NeonHost');
+
+      // Replacing overwrites the vault so subsequent reinstalls recognize the new profile.
+      await service.createNewDeviceProfile(
+        displayName: 'NewPhoneWhoDis',
+        avatarId: 'volt_ghost',
+      );
+      final reinstall3 = await service.simulateReinstallReset();
+      expect(reinstall3.mode, OnboardingMode.reinstallRecognized);
+      expect(reinstall3.recognizedProfile?.displayName, 'NewPhoneWhoDis');
+      expect(reinstall3.recognizedProfile?.globalLifetimePoints, 0);
+    });
+
+    test('computes vibeRank, streak_3 achievement, and Royal Gold tile skin unlocks', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final service = ProfileStorageService(prefs);
+      final royalGold = DominoTileSkins.byId('royal_gold');
+
+      expect(service.profile.vibeRank, 'Rookie Roller');
+      expect(DominoTileSkins.isUnlocked(royalGold, service.profile), isFalse);
+
+      await service.updateTileSkin('royal_gold');
+      expect(service.profile.selectedTileSkinId, 'classic_pearl');
+
+      // Rewarded ad cosmetic unlocks Royal Gold even below 100 pts.
+      await service.grantRewardedCosmetic(DominoTileSkins.royalGoldCosmeticId);
+      expect(DominoTileSkins.isUnlocked(royalGold, service.profile), isTrue);
+      await service.updateTileSkin('royal_gold');
+      expect(service.profile.selectedTileSkinId, 'royal_gold');
+
+      for (var i = 0; i < 3; i++) {
+        await service.recordGameResult(
+          mode: GameSessionMode.partyRoom,
+          gameId: DominoesGame.gameId,
+          won: true,
+          pointsEarned: 40,
+        );
+      }
+      expect(service.profile.globalLifetimePoints, 120);
+      expect(service.profile.vibeRank, 'Chain Architect');
+      expect(service.profile.achievements, contains('streak_3'));
+      expect(
+        const PlayerProfile(globalLifetimePoints: 500).vibeRank,
+        'Vibe Legend',
+      );
+      expect(
+        const PlayerProfile(globalLifetimePoints: 250).vibeRank,
+        'Domino Boss',
+      );
+      expect(
+        const PlayerProfile(globalLifetimePoints: 30).vibeRank,
+        'Neon Hustler',
+      );
     });
   });
 }

@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// Session mode determines whether wins and points persist to the local profile.
 enum GameSessionMode {
-  /// Single-phone offline Pass & Play. Scores NEVER save to the local profile.
+  /// Single-phone offline Pass & Play or vs Bots. Scores NEVER save locally.
   passAndPlay,
 
   /// Online Firebase Realtime Database Party Room. Scores SAVE locally.
@@ -92,6 +92,91 @@ abstract final class PresetAvatars {
   }
 }
 
+/// Selectable player vibe titles shown on Welcome, Home, and Profile cards.
+abstract final class VibeTitles {
+  static const List<String> all = [
+    'Party Starter',
+    'Bone Slammer',
+    'Chain Architect',
+    'Bluff Master',
+  ];
+}
+
+/// Cosmetic 2D cartoon Domino tile skins.
+class DominoTileSkin {
+  const DominoTileSkin({
+    required this.id,
+    required this.name,
+    required this.faceColor,
+    required this.dividerColor,
+    required this.borderColor,
+    required this.accentColor,
+    this.requiresUnlock = false,
+    this.unlockHint = 'Free',
+  });
+
+  final String id;
+  final String name;
+  final Color faceColor;
+  final Color dividerColor;
+  final Color borderColor;
+  final Color accentColor;
+  final bool requiresUnlock;
+  final String unlockHint;
+}
+
+/// Catalog of playable Domino tile skins.
+abstract final class DominoTileSkins {
+  static const String royalGoldCosmeticId = 'neon_gold_tile_skin';
+
+  static const List<DominoTileSkin> all = [
+    DominoTileSkin(
+      id: 'classic_pearl',
+      name: 'Classic Pearl',
+      faceColor: Color(0xFFF3F6FF),
+      dividerColor: Color(0xFF15192B),
+      borderColor: Color(0xFF07080F),
+      accentColor: Color(0xFF00F5FF),
+    ),
+    DominoTileSkin(
+      id: 'cyber_obsidian',
+      name: 'Cyber Obsidian',
+      faceColor: Color(0xFF171C33),
+      dividerColor: Color(0xFF00F5FF),
+      borderColor: Color(0xFF00F5FF),
+      accentColor: Color(0xFF00F5FF),
+    ),
+    DominoTileSkin(
+      id: 'acid_arcade',
+      name: 'Acid Arcade',
+      faceColor: Color(0xFF10241A),
+      dividerColor: Color(0xFF39FF14),
+      borderColor: Color(0xFF39FF14),
+      accentColor: Color(0xFF39FF14),
+    ),
+    DominoTileSkin(
+      id: 'royal_gold',
+      name: 'Royal Gold',
+      faceColor: Color(0xFF2B2110),
+      dividerColor: Color(0xFFFFD166),
+      borderColor: Color(0xFFFFD166),
+      accentColor: Color(0xFFFFD166),
+      requiresUnlock: true,
+      unlockHint: '100+ pts or Rewarded Ad',
+    ),
+  ];
+
+  static DominoTileSkin byId(String id) {
+    return all.firstWhere((skin) => skin.id == id, orElse: () => all.first);
+  }
+
+  static bool isUnlocked(DominoTileSkin skin, PlayerProfile profile) {
+    if (!skin.requiresUnlock) return true;
+    return profile.globalLifetimePoints >= 100 ||
+        profile.unlockedCosmetics.contains(royalGoldCosmeticId);
+  }
+}
+
 /// Per-game lifetime statistics stored on the device.
 class GameStats {
   const GameStats({
@@ -140,7 +225,7 @@ class GameStats {
   }
 }
 
-/// Local player profile stored via `shared_preferences` (no login required).
+/// Local device-linked player profile (no login required, non-transferable).
 class PlayerProfile {
   const PlayerProfile({
     this.displayName = 'Player 1',
@@ -148,6 +233,10 @@ class PlayerProfile {
     this.globalLifetimePoints = 0,
     this.perGameStats = const {},
     this.unlockedCosmetics = const [],
+    this.vibeTitle = 'Party Starter',
+    this.selectedTileSkinId = 'classic_pearl',
+    this.deviceTag,
+    this.achievements = const [],
   });
 
   final String displayName;
@@ -155,8 +244,23 @@ class PlayerProfile {
   final int globalLifetimePoints;
   final Map<String, GameStats> perGameStats;
   final List<String> unlockedCosmetics;
+  final String vibeTitle;
+  final String selectedTileSkinId;
+  final String? deviceTag;
+  final List<String> achievements;
 
   PresetAvatar get avatar => PresetAvatars.byId(avatarId);
+
+  DominoTileSkin get tileSkin => DominoTileSkins.byId(selectedTileSkinId);
+
+  /// Dynamic neon party rank derived from global lifetime points.
+  String get vibeRank {
+    if (globalLifetimePoints >= 500) return 'Vibe Legend';
+    if (globalLifetimePoints >= 250) return 'Domino Boss';
+    if (globalLifetimePoints >= 100) return 'Chain Architect';
+    if (globalLifetimePoints >= 30) return 'Neon Hustler';
+    return 'Rookie Roller';
+  }
 
   GameStats statsFor(String gameId) =>
       perGameStats[gameId] ?? const GameStats();
@@ -167,6 +271,10 @@ class PlayerProfile {
     int? globalLifetimePoints,
     Map<String, GameStats>? perGameStats,
     List<String>? unlockedCosmetics,
+    String? vibeTitle,
+    String? selectedTileSkinId,
+    String? deviceTag,
+    List<String>? achievements,
   }) {
     return PlayerProfile(
       displayName: displayName ?? this.displayName,
@@ -174,6 +282,10 @@ class PlayerProfile {
       globalLifetimePoints: globalLifetimePoints ?? this.globalLifetimePoints,
       perGameStats: perGameStats ?? this.perGameStats,
       unlockedCosmetics: unlockedCosmetics ?? this.unlockedCosmetics,
+      vibeTitle: vibeTitle ?? this.vibeTitle,
+      selectedTileSkinId: selectedTileSkinId ?? this.selectedTileSkinId,
+      deviceTag: deviceTag ?? this.deviceTag,
+      achievements: achievements ?? this.achievements,
     );
   }
 
@@ -183,6 +295,10 @@ class PlayerProfile {
     'globalLifetimePoints': globalLifetimePoints,
     'perGameStats': perGameStats.map((k, v) => MapEntry(k, v.toJson())),
     'unlockedCosmetics': unlockedCosmetics,
+    'vibeTitle': vibeTitle,
+    'selectedTileSkinId': selectedTileSkinId,
+    'deviceTag': deviceTag,
+    'achievements': achievements,
   };
 
   factory PlayerProfile.fromJson(Map<String, dynamic> json) {
@@ -203,7 +319,13 @@ class PlayerProfile {
         ? rawCosmetics.whereType<String>().toList()
         : const <String>[];
 
+    final rawAchievements = json['achievements'];
+    final parsedAchievements = rawAchievements is List
+        ? rawAchievements.whereType<String>().toList()
+        : const <String>[];
+
     final name = (json['displayName'] as String?)?.trim();
+    final title = (json['vibeTitle'] as String?)?.trim();
     return PlayerProfile(
       displayName: (name == null || name.isEmpty) ? 'Player 1' : name,
       avatarId: (json['avatarId'] as String?) ?? 'cyber_fox',
@@ -211,6 +333,11 @@ class PlayerProfile {
           (json['globalLifetimePoints'] as num?)?.toInt() ?? 0,
       perGameStats: parsedStats,
       unlockedCosmetics: parsedCosmetics,
+      vibeTitle: (title == null || title.isEmpty) ? 'Party Starter' : title,
+      selectedTileSkinId:
+          (json['selectedTileSkinId'] as String?) ?? 'classic_pearl',
+      deviceTag: json['deviceTag'] as String?,
+      achievements: parsedAchievements,
     );
   }
 }

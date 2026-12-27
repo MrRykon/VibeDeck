@@ -13,6 +13,7 @@ import '../widgets/ad_banner_slot.dart';
 import '../widgets/cartoon_widgets.dart';
 import 'party_room_screen.dart';
 import 'profile_stats_screen.dart';
+import 'vibe_spin_sheet.dart';
 
 /// Main VibeDeck Home Hub displaying the player profile top bar, distinct
 /// color-coded game cards (Dominoes active + 3 locked + "+ Coming Soon"),
@@ -239,10 +240,27 @@ class HomeHubScreen extends StatelessWidget {
                                   color: VibeColors.electricCyan,
                                 ),
                                 const Spacer(),
-                                Text(
-                                  '1 Active • 3 Locked',
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(color: VibeColors.textMuted),
+                                SizedBox(
+                                  height: 36,
+                                  child: BouncyCartoonButton(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    backgroundColor: VibeColors.hotMagenta,
+                                    borderRadius: 12,
+                                    borderWidth: 2.5,
+                                    onPressed: () =>
+                                        VibeSpinSheet.show(context),
+                                    child: const Text(
+                                      '🎡 VIBE SPIN',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: VibeColors.textPrimary,
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),

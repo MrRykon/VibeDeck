@@ -9,5 +9,6 @@
 # Protect Google Mobile Ads & Firebase plugins
 -keep class io.flutter.plugins.googlemobileads.** { *; }
 -keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.android.gms.auth.blockstore.** { *; }
 -keep class io.flutter.plugins.firebase.** { *; }
 -keep class com.google.firebase.** { *; }

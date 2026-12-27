@@ -10,6 +10,7 @@ import '../services/deck_manager_service.dart';
 import '../services/profile_storage_service.dart';
 import '../theme/vibe_theme.dart';
 import '../widgets/cartoon_widgets.dart';
+import 'welcome_screen.dart';
 
 /// Local Player Profile, Lifetime Trophy Stats, Custom Prompts Vault, and
 /// Rewarded Ad unlock hook (zero login required).
@@ -120,9 +121,15 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                     children: [
                       _buildHeroCard(profile),
                       const SizedBox(height: 16),
+                      _buildDeviceLinkCard(profile),
+                      const SizedBox(height: 16),
                       _buildIdentityEditor(profile),
                       const SizedBox(height: 16),
+                      _buildTileSkinPicker(profile),
+                      const SizedBox(height: 16),
                       _buildDominoStatsCard(dominoStats),
+                      const SizedBox(height: 16),
+                      _buildAchievementsCard(profile),
                       const SizedBox(height: 16),
                       _buildCustomPromptsVault(),
                       const SizedBox(height: 16),
@@ -595,6 +602,254 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                 fontWeight: FontWeight.w900,
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeviceLinkCard(PlayerProfile profile) {
+    return CartoonCard(
+      borderColor: VibeColors.acidLime,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.smartphone_rounded, color: VibeColors.acidLime),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Hardware Device Link',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                ),
+              ),
+              NeonBadge(
+                label: profile.vibeRank.toUpperCase(),
+                color: VibeColors.warmGold,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          NeonBadge(
+            label: profile.deviceTag ?? 'VD-LOCAL-0001',
+            color: VibeColors.electricCyan,
+            icon: Icons.lock_rounded,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Strictly bound to this device • Non-transferable. Deleting and '
+            'reinstalling VibeDeck on this phone recognizes your old profile '
+            'so you can keep it or replace it with a brand-new one.',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: VibeColors.textMuted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 12),
+          BouncyCartoonButton(
+            height: 40,
+            padding: EdgeInsets.zero,
+            backgroundColor: VibeColors.surfaceLight,
+            borderColor: VibeColors.warmGold,
+            onPressed: () async {
+              final status = await widget.profileService
+                  .simulateReinstallReset();
+              if (!mounted) return;
+              Navigator.of(context).pushAndRemoveUntil(
+                VibePageRoute(
+                  builder: (welcomeContext) => WelcomeScreen(
+                    onboardingStatus: status,
+                    profileService: widget.profileService,
+                    onContinueToHub: () =>
+                        Navigator.of(welcomeContext).popUntil((r) => r.isFirst),
+                  ),
+                ),
+                (route) => route.isFirst,
+              );
+            },
+            child: const Text(
+              'SIMULATE APP REINSTALL',
+              style: TextStyle(
+                color: VibeColors.warmGold,
+                fontWeight: FontWeight.w900,
+                fontSize: 12,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTileSkinPicker(PlayerProfile profile) {
+    return CartoonCard(
+      borderColor: VibeColors.electricCyan,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.palette_rounded, color: VibeColors.electricCyan),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Domino Tile Skins',
+                  style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              NeonBadge(label: 'CUSTOM', color: VibeColors.electricCyan),
+            ],
+          ),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 2.0,
+            ),
+            itemCount: DominoTileSkins.all.length,
+            itemBuilder: (context, index) {
+              final skin = DominoTileSkins.all[index];
+              final unlocked = DominoTileSkins.isUnlocked(skin, profile);
+              final selected = profile.selectedTileSkinId == skin.id;
+              return GestureDetector(
+                onTap: unlocked
+                    ? () => widget.profileService.updateTileSkin(skin.id)
+                    : () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Unlock ${skin.name}: ${skin.unlockHint}',
+                            ),
+                          ),
+                        );
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? skin.accentColor.withValues(alpha: 0.16)
+                        : VibeColors.bgDeep,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: selected
+                          ? skin.accentColor
+                          : VibeColors.surfaceLight,
+                      width: selected ? 3 : 2,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 24,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: skin.faceColor,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: skin.borderColor, width: 2),
+                        ),
+                        child: Center(
+                          child: Container(
+                            width: 14,
+                            height: 2,
+                            color: skin.dividerColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              skin.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            Text(
+                              selected
+                                  ? 'EQUIPPED'
+                                  : (unlocked
+                                        ? 'TAP TO EQUIP'
+                                        : skin.unlockHint),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: selected
+                                    ? skin.accentColor
+                                    : VibeColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAchievementsCard(PlayerProfile profile) {
+    final badges = const [
+      (id: 'device_linked', label: 'Device Bound', icon: '🔒'),
+      (id: 'first_party_win', label: 'First Win', icon: '🏆'),
+      (id: 'streak_3', label: '3-Win Streak', icon: '🔥'),
+      (id: 'comeback_legend', label: 'Comeback', icon: '📱'),
+    ];
+    return CartoonCard(
+      borderColor: VibeColors.warmGold,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.workspace_premium_rounded,
+                color: VibeColors.warmGold,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Vibe Achievements',
+                  style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              NeonBadge(label: profile.vibeTitle, color: VibeColors.warmGold),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: badges.map((b) {
+              final earned = profile.achievements.contains(b.id);
+              return NeonBadge(
+                label: '${b.icon} ${b.label}',
+                color: earned ? VibeColors.warmGold : VibeColors.textMuted,
+                filled: earned,
+              );
+            }).toList(),
           ),
         ],
       ),

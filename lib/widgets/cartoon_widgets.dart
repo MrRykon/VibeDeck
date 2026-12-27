@@ -300,13 +300,17 @@ class NeonBadge extends StatelessWidget {
             Icon(icon, size: 12, color: fgColor),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.6,
-              color: fgColor,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.6,
+                color: fgColor,
+              ),
             ),
           ),
         ],

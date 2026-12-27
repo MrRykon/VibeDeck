@@ -41,6 +41,23 @@ Test **VibeDeck** on your phone before publishing to Google Play or the App Stor
 
 ## ✨ Visual Style & Core Features
 
+### Creative Loading Screen & Device-Linked Welcome
+- **Animated Neon Loading Screen (`VibeLoadingScreen`):** Cascading toppling neon dominoes (`[6|6]`, `[5|3]`, `[4|2]`), bouncing party equalizer bars, and a gradient charge bar while checking your hardware device link.
+- **Hardware Device-Linked Profile (Non-Transferable):** Profiles are strictly locked to the phone they are created on and **cannot transfer** across devices.
+  - **Android:** Persists inside Google Play Services **Blockstore** (`shouldBackupToCloud = false`) paired with a Widevine DRM SHA-256 device tag (`VD-XXXX-XXXX`). Auto Backup is disabled (`allowBackup="false"`).
+  - **iOS:** Persists inside the native Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`.
+  - **Web / PWA:** Falls back to a dedicated persistent vault key for browser/Home-Screen testing.
+- **Uninstall & Reinstall Recognition:** If you delete and reinstall VibeDeck on the same phone, the **Welcome Screen** detects your old profile and lets you either **Use Old Profile** (restoring stats & trophies + unlocking the *Comeback* badge) or **Create New Profile (Replaces Old)** (overwriting the vault so future reinstalls recognize the new profile instead).
+- **Try It Anytime:** Tap **Simulate App Reinstall** inside **Profile & Stats** to preview the reinstall detection & recovery flow right away.
+
+### Standout Party Features
+- **Solo vs Neon Bots:** Play offline against 1–3 AI opponents (`VoltBot`, `DiscoAI`, `AlienX`) on **Chill AI** or **Tactical Pro** difficulty (prefers All-Fives scoring moves).
+- **Vibe Spin Wheel:** Tap **🎡 VIBE SPIN** on the Home Hub for an 8-slice neon party wheel (*Host Goes 1st*, *All-Fives Round*, *Swap Seats*, *Blitz 15s*, *Youngest Deals*, *No Mercy*, *High Double*, *Wild Pick*).
+- **Optional House Rules:** Toggle **All-Fives Bonus ("Muggins")** (open ends summing to a multiple of 5 score instantly) and a **15s Blitz Turn Timer**.
+- **4 Domino Tile Skins:** Equip **Classic Pearl**, **Cyber Obsidian**, **Acid Arcade**, or unlock **Royal Gold** (100+ pts or Rewarded Ad hook) with automatic high-contrast neon pips on dark faces.
+- **Tabletop Vibe Taunts:** Tap quick reactions (`🔥 SLAM!`, `🧱 BLOCKED!`, `👀 SWEATING?`, `👑 TOO EASY`, `🎲 LUCKY!`) to pop animated floating cartoon speech bubbles over the board.
+- **Vibe Ranks & Achievements:** Progress from *Rookie Roller* → *Neon Hustler* → *Chain Architect* → *Domino Boss* → *Vibe Legend* and collect badges (*Device Bound*, *First Win*, *3-Win Streak*, *Comeback*).
+
 ### Neon Party × 2D Cartoon Aesthetic
 Thick **3px rounded cartoon borders**, crisp hard offset shadows, tactile bouncy press animations, glowing active borders, smooth page transitions (`VibePageRoute`), haptic feedback, and bounded confetti bursts on wins.
 
@@ -55,7 +72,7 @@ Thick **3px rounded cartoon borders**, crisp hard offset shadows, tactile bouncy
 
 ### Game Lineup (1 File Per Game)
 Every game is self-contained inside its own file under `lib/games/`:
-1. **Dominoes** (`lib/games/dominoes_game.dart`) — **Active / Playable** (Classic Double-Six, 28 tiles, 2–4 players)
+1. **Dominoes** (`lib/games/dominoes_game.dart`) — **Active / Playable** (Classic Double-Six, 28 tiles, 2–4 players, Pass & Play, Solo vs Neon Bots & Party Rooms)
 2. **Charades** (`lib/games/charades_game.dart`) — **Locked** (built-in decks: *Family Fun*, *Party Chaos*, *Movie Magic*, *Speed Actions*)
 3. **Never Have I Ever** (`lib/games/never_have_i_ever_game.dart`) — **Locked** (built-in decks: *Family Night*, *Party Mix*, *Spicy Hot*, *Travel Tales*)
 4. **Trivia** (`lib/games/trivia_game.dart`) — **Locked** (built-in decks: *Pop Culture*, *Movies & TV*, *Science & Tech*, *Music Clash* with answers)
@@ -68,10 +85,10 @@ Every game is self-contained inside its own file under `lib/games/`:
 - Drag-to-place **or** tap-to-snap controls onto glowing Left/Right chain targets, damped screen shake + haptic bump on placement, glowing `TURN` halo around the active player's avatar, optional pass-phone privacy curtain, and celebratory confetti round-end modal.
 
 ### Local Player Profile & Scoring Rule
-- Stored locally on device via `shared_preferences` (zero login screens required).
-- Editable display name + **8 selectable preset neon-cartoon avatars** (Cyber Fox, Disco Skull, Acid Alien, Party King, Vibe Bot, Astro Cat, Volt Ghost, DJ Nova).
-- Tracks **Global Lifetime Trophy Points** and **Per-Game Stats** (Wins, Games Played, Total Points, Best Streak).
-- **Strict Scoring Rule:** Points and stats **ONLY** save during online **Party Room** matches. Offline **Pass & Play** matches never modify your profile.
+- Stored locally on device via `shared_preferences` + native hardware device vault (zero login screens required).
+- Editable display name, **4 selectable vibe titles**, and **8 selectable preset neon-cartoon avatars** (Cyber Fox, Disco Skull, Acid Alien, Party King, Vibe Bot, Astro Cat, Volt Ghost, DJ Nova).
+- Tracks **Global Lifetime Trophy Points**, **Vibe Rank**, **Achievements**, and **Per-Game Stats** (Wins, Games Played, Total Points, Best Streak).
+- **Strict Scoring Rule:** Points and stats **ONLY** save during online **Party Room** matches. Offline **Pass & Play** and **Solo vs Bots** matches never modify your profile.
 
 ### Future-Proof Decks & Custom Prompts Vault
 - Built-in themed decks (*Family, Party, Spicy, Movies, Pop Culture*) are registered directly from each game file into `DeckManagerService`.
@@ -149,39 +166,43 @@ lib/
 │   └── firebase_options.dart        # Firebase config placeholders + isConfigured guard
 ├── games/
 │   ├── game_definition.dart         # Shared VibeGameDefinition contract
-│   ├── dominoes_game.dart           # Active: Double-Six engine, mode selector & interactive board
+│   ├── dominoes_game.dart           # Active: Double-Six engine, Bots, All-Fives, Blitz, Skins & Taunts
 │   ├── charades_game.dart           # Locked: Acid Lime themed prompt decks
 │   ├── never_have_i_ever_game.dart  # Locked: Hot Magenta themed prompt decks
 │   └── trivia_game.dart             # Locked: Warm Gold trivia decks with answers
 ├── models/
 │   ├── party_room.dart              # Firebase RTDB room/player/chain models
-│   ├── player_profile.dart          # Local profile, 8 preset avatars & stats models
+│   ├── player_profile.dart          # Profile, 8 avatars, 4 titles, 4 tile skins, ranks & stats
 │   └── prompt_deck.dart             # Built-in decks & custom prompts models
 ├── screens/
-│   ├── home_hub_screen.dart         # Profile bar, game cards, Host/Join & bottom Banner Ad
+│   ├── vibe_loading_screen.dart     # Creative cascading-dominoes & equalizer loading screen
+│   ├── welcome_screen.dart          # First-time setup & reinstall profile recovery/replacement
+│   ├── vibe_spin_sheet.dart         # 8-slice neon party rule spinner wheel
+│   ├── home_hub_screen.dart         # Profile bar, Vibe Spin, game cards, Host/Join & Banner Ad
 │   ├── party_room_screen.dart       # Host/Join 4-char code lobby & Firebase setup card
-│   └── profile_stats_screen.dart    # Name/avatar editor, stats, Prompts Vault & Rewarded Ad
+│   └── profile_stats_screen.dart    # Device Link, skins, achievements, stats & Prompts Vault
 ├── services/
 │   ├── ad_manager.dart              # Google AdMob helper (test IDs, cooldown, reward hook)
 │   ├── deck_manager_service.dart    # Built-in decks + persisted local custom prompts
+│   ├── device_vault_service.dart    # Android Blockstore / iOS Keychain / Web vault bridge
 │   ├── firebase_party_service.dart  # Anonymous auth, auto-cleanup, 2-hr recycling, sync
-│   └── profile_storage_service.dart # SharedPreferences storage (Party-Room-only stats)
+│   └── profile_storage_service.dart # Two-tier storage + Party-Room-only stats enforcement
 ├── theme/
 │   └── vibe_theme.dart              # Midnight slate + neon tokens & VibePageRoute
 ├── widgets/
 │   ├── ad_banner_slot.dart          # Pinned 58dp Home Hub Banner Ad container
 │   ├── cartoon_widgets.dart         # CartoonCard, BouncyCartoonButton, NeonBadge, NeonAvatarBadge
 │   └── neon_confetti_overlay.dart   # Bounded win-celebration confetti burst
-└── main.dart
+└── main.dart                        # Boot gate coordinating Loading, Device Vault & Welcome
 assets/
 ├── images/vibedeck_logo.png         # Custom app icon & README hero logo
 └── screenshots/                     # Real app screenshots rendered from Flutter code
 firebase/
 └── database.rules.json              # Spark-tier RTDB rules & indexes
 test/
-├── dominoes_engine_test.dart        # 28-tile set, deals, orientation, draw/pass & win tests
-├── home_and_dominoes_widget_test.dart # Home Hub, Profile edit & zero-ad board widget tests
-└── profile_and_decks_test.dart      # Scoring rule, decks, AdMob cooldown & RTDB helper tests
+├── dominoes_engine_test.dart        # Double-Six, orientation, draw/pass, All-Fives & Bot AI tests
+├── home_and_dominoes_widget_test.dart # Loading/Welcome/reinstall, Hub, Vibe Spin & board tests
+└── profile_and_decks_test.dart      # Scoring rule, DeviceVault, ranks, skins, decks & RTDB tests
 ```
 
 ## 🛠️ Development & Verification
@@ -191,5 +212,5 @@ flutter pub get
 dart format .
 flutter analyze
 flutter test
-flutter build apk --release
+flutter build apk --release --no-shrink
 ```
