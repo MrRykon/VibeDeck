@@ -23,20 +23,24 @@
 Try **VibeDeck v1.0.0-beta.1** directly on your Android phone before publishing to Google Play or the App Store:
 
 <p align="center">
-  <a href="https://github.com/MrRykon/VibeDeck/releases/download/v1.0.0-beta.1/VibeDeck-v1.0.0-beta.1.apk">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Download%20Test%20APK-v1.0.0--beta.1%20(54.3%20MB)-00F5FF?style=for-the-badge" alt="Download VibeDeck Test APK" />
+  <a href="https://github.com/MrRykon/VibeDeck/raw/apk-releases/VibeDeck-v1.0.0-beta.1-arm64-v8a.apk">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Download%20Test%20APK%20(arm64)-v1.0.0--beta.1%20(21.1%20MB)-00F5FF?style=for-the-badge" alt="Download VibeDeck Test APK (arm64-v8a)" />
   </a>
 </p>
 
-- **Direct APK Download:** https://github.com/MrRykon/VibeDeck/releases/download/v1.0.0-beta.1/VibeDeck-v1.0.0-beta.1.apk
+- **Recommended — Android Phones (`arm64-v8a`, 21.1 MB):** https://github.com/MrRykon/VibeDeck/raw/apk-releases/VibeDeck-v1.0.0-beta.1-arm64-v8a.apk
+- **Universal APK (all ABIs + emulators, 54.3 MB):** https://github.com/MrRykon/VibeDeck/raw/apk-releases/VibeDeck-v1.0.0-beta.1.apk
 - **Release Notes Page:** https://github.com/MrRykon/VibeDeck/releases/tag/v1.0.0-beta.1
+
+| Build | File Size | SHA-256 |
+| :--- | :--- | :--- |
+| **`arm64-v8a` (recommended phone build)** | `21.1 MB` (`21,100,172` bytes) | `86d5bbfe1eb11464e9bab1cc026d07e6d7857f1e88e482aca4bf9c2a954362d9` |
+| **Universal APK (all Android devices)** | `54.3 MB` (`54,268,614` bytes) | `5e65f2582d922f4aa836d676484d7c30f9838e62dcfef8c4f18e11d61c5ccead` |
 
 | Field | Details |
 | :--- | :--- |
 | **Version** | `v1.0.0-beta.1` (Pre-release) |
-| **Platform** | Android 7.0+ (API 24+) — universal release APK |
-| **File Size** | `54.3 MB` (`52 MiB`) |
-| **SHA-256** | `5e65f2582d922f4aa836d676484d7c30f9838e62dcfef8c4f18e11d61c5ccead` |
+| **Platform** | Android 7.0+ (API 24+) |
 | **Signing** | Debug-signed pre-publish test build |
 
 ### Quick Install on Android
