@@ -33,9 +33,19 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Disable R8 shrinking/obfuscation so Dart JNI lookups (shared_preferences_android)
+            // and plugin classes are preserved intact in pre-release & release APKs.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // TODO: Add your own signing config for Play Store production builds.
+            signingConfig = signingConfigs.getByName("debug").apply {
+                enableV1Signing = true
+                enableV2Signing = true
+            }
         }
     }
 }

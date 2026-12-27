@@ -5,7 +5,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 ///
 /// Uses Google's official test Ad Unit IDs out of the box so ads render safely
 /// during development. Replace the `TODO(AdMob)` values before shipping.
-class AdManager {
+class AdManager extends ChangeNotifier {
   AdManager._();
 
   static final AdManager instance = AdManager._();
@@ -68,6 +68,7 @@ class AdManager {
     try {
       await MobileAds.instance.initialize();
       _isSdkInitialized = true;
+      notifyListeners();
       preloadInterstitial();
       preloadRewarded();
     } catch (error) {

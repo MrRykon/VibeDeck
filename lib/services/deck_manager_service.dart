@@ -16,7 +16,7 @@ class DeckManagerService extends ChangeNotifier {
 
   static const String customPromptsKey = 'vibedeck_custom_prompts_v1';
 
-  final SharedPreferences _prefs;
+  final SharedPreferences? _prefs;
   final List<PromptDeck> _builtInDecks;
   final List<GamePrompt> _customPrompts;
 
@@ -24,14 +24,22 @@ class DeckManagerService extends ChangeNotifier {
     SharedPreferences? preferences,
     List<PromptDeck> builtInDecks = const [],
   }) async {
-    final prefs = preferences ?? await SharedPreferences.getInstance();
+    SharedPreferences? prefs = preferences;
+    if (prefs == null) {
+      try {
+        prefs = await SharedPreferences.getInstance();
+      } catch (_) {
+        // Fall back safely to in-memory prompts if storage plugin is unavailable.
+      }
+    }
     return DeckManagerService(prefs, builtInDecks: builtInDecks);
   }
 
-  static List<GamePrompt> _readCustomPrompts(SharedPreferences prefs) {
-    final raw = prefs.getString(customPromptsKey);
-    if (raw == null || raw.isEmpty) return [];
+  static List<GamePrompt> _readCustomPrompts(SharedPreferences? prefs) {
+    if (prefs == null) return [];
     try {
+      final raw = prefs.getString(customPromptsKey);
+      if (raw == null || raw.isEmpty) return [];
       final decoded = jsonDecode(raw);
       if (decoded is List) {
         return decoded
@@ -41,16 +49,22 @@ class DeckManagerService extends ChangeNotifier {
             .toList();
       }
     } catch (_) {
-      // Corrupted cache falls back cleanly to empty custom prompts.
+      // Corrupted cache or storage error falls back cleanly to empty custom prompts.
     }
     return [];
   }
 
   Future<void> _persistCustomPrompts() async {
-    await _prefs.setString(
-      customPromptsKey,
-      jsonEncode(_customPrompts.map((p) => p.toJson()).toList()),
-    );
+    final prefs = _prefs;
+    if (prefs == null) return;
+    try {
+      await prefs.setString(
+        customPromptsKey,
+        jsonEncode(_customPrompts.map((p) => p.toJson()).toList()),
+      );
+    } catch (error) {
+      debugPrint('DeckManagerService persist warning: $error');
+    }
   }
 
   List<PromptDeck> getBuiltInDecks(String gameId) {

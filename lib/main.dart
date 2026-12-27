@@ -16,7 +16,15 @@ import 'theme/vibe_theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final prefs = await SharedPreferences.getInstance();
+  SharedPreferences? prefs;
+  try {
+    prefs = await SharedPreferences.getInstance().timeout(
+      const Duration(seconds: 3),
+    );
+  } catch (error) {
+    debugPrint('SharedPreferences init fallback to in-memory: $error');
+  }
+
   final profileService = ProfileStorageService(prefs);
   final deckManager = DeckManagerService(
     prefs,
@@ -27,13 +35,6 @@ Future<void> main() async {
     ],
   );
 
-  // Initialize Google AdMob (safe no-op on desktop/tests).
-  await AdManager.instance.initialize();
-
-  // Silently sign in anonymously with Firebase (zero login screens).
-  // Non-blocking so offline Pass & Play launches instantaneously.
-  unawaited(FirebasePartyService.instance.initializeAndSignInAnonymously());
-
   runApp(
     VibeDeckApp(
       profileService: profileService,
@@ -41,6 +42,10 @@ Future<void> main() async {
       partyService: FirebasePartyService.instance,
     ),
   );
+
+  // Initialize AdMob and silent Firebase Anonymous Auth without blocking first frame.
+  unawaited(AdManager.instance.initialize());
+  unawaited(FirebasePartyService.instance.initializeAndSignInAnonymously());
 }
 
 /// Root VibeDeck application widget.

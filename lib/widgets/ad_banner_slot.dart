@@ -22,6 +22,17 @@ class _AdBannerSlotState extends State<AdBannerSlot> {
   @override
   void initState() {
     super.initState();
+    AdManager.instance.addListener(_handleSdkReady);
+    _loadBannerIfNeeded();
+  }
+
+  void _handleSdkReady() {
+    if (!mounted) return;
+    _loadBannerIfNeeded();
+  }
+
+  void _loadBannerIfNeeded() {
+    if (_bannerAd != null || !AdManager.instance.isSdkInitialized) return;
     _bannerAd = AdManager.instance.createHomeBannerAd(
       onLoaded: (ad) {
         if (!mounted) {
@@ -45,6 +56,7 @@ class _AdBannerSlotState extends State<AdBannerSlot> {
 
   @override
   void dispose() {
+    AdManager.instance.removeListener(_handleSdkReady);
     _bannerAd?.dispose();
     super.dispose();
   }

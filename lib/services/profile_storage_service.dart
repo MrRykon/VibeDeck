@@ -16,7 +16,7 @@ class ProfileStorageService extends ChangeNotifier {
 
   static const String storageKey = 'vibedeck_player_profile_v1';
 
-  final SharedPreferences _prefs;
+  final SharedPreferences? _prefs;
   PlayerProfile _profile;
 
   PlayerProfile get profile => _profile;
@@ -24,14 +24,22 @@ class ProfileStorageService extends ChangeNotifier {
   static Future<ProfileStorageService> create([
     SharedPreferences? preferences,
   ]) async {
-    final prefs = preferences ?? await SharedPreferences.getInstance();
+    SharedPreferences? prefs = preferences;
+    if (prefs == null) {
+      try {
+        prefs = await SharedPreferences.getInstance();
+      } catch (_) {
+        // Fall back safely to in-memory profile if storage plugin is unavailable.
+      }
+    }
     return ProfileStorageService(prefs);
   }
 
-  static PlayerProfile _readProfile(SharedPreferences prefs) {
-    final raw = prefs.getString(storageKey);
-    if (raw == null || raw.isEmpty) return const PlayerProfile();
+  static PlayerProfile _readProfile(SharedPreferences? prefs) {
+    if (prefs == null) return const PlayerProfile();
     try {
+      final raw = prefs.getString(storageKey);
+      if (raw == null || raw.isEmpty) return const PlayerProfile();
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
         return PlayerProfile.fromJson(decoded);
@@ -40,13 +48,19 @@ class ProfileStorageService extends ChangeNotifier {
         return PlayerProfile.fromJson(Map<String, dynamic>.from(decoded));
       }
     } catch (_) {
-      // Corrupted cache falls back cleanly to default profile.
+      // Corrupted cache or storage error falls back cleanly to default profile.
     }
     return const PlayerProfile();
   }
 
   Future<void> _persist() async {
-    await _prefs.setString(storageKey, jsonEncode(_profile.toJson()));
+    final prefs = _prefs;
+    if (prefs == null) return;
+    try {
+      await prefs.setString(storageKey, jsonEncode(_profile.toJson()));
+    } catch (error) {
+      debugPrint('ProfileStorageService persist warning: $error');
+    }
   }
 
   Future<void> updateDisplayName(String rawName) async {

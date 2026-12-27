@@ -227,5 +227,34 @@ void main() {
       expect(state.players['uid_host']?.name, 'Alex');
       expect(state.players['uid_host']?.score, 12);
     });
+
+    test('ProfileStorageService and DeckManagerService work in-memory with null prefs', () async {
+      final profileService = ProfileStorageService(null);
+      await profileService.updateDisplayName('FallbackPlayer');
+      await profileService.updateAvatar('acid_alien');
+      final saved = await profileService.recordGameResult(
+        mode: GameSessionMode.partyRoom,
+        gameId: DominoesGame.gameId,
+        won: true,
+        pointsEarned: 15,
+      );
+
+      expect(saved, isTrue);
+      expect(profileService.profile.displayName, 'FallbackPlayer');
+      expect(profileService.profile.avatarId, 'acid_alien');
+      expect(profileService.profile.globalLifetimePoints, 15);
+
+      final deckManager = DeckManagerService(
+        null,
+        builtInDecks: [...CharadesGame.builtInDecks],
+      );
+      final prompt = await deckManager.addCustomPrompt(
+        gameId: CharadesGame.gameId,
+        text: 'Offline fallback prompt',
+      );
+      expect(deckManager.getCustomPrompts(CharadesGame.gameId).length, 1);
+      expect(await deckManager.removeCustomPrompt(prompt.id), isTrue);
+      expect(deckManager.getCustomPrompts(CharadesGame.gameId), isEmpty);
+    });
   });
 }
