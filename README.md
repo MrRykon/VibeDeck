@@ -18,48 +18,15 @@
 
 ---
 
-## 📲 Download & Test Pre-Release Build (Before Store Publishing)
+## 📲 Download & Test (Pre-Release)
 
-Try **VibeDeck v1.0.1-beta.2** directly on your Android phone before publishing to Google Play or the App Store:
+Test **VibeDeck** on your phone before publishing to Google Play or the App Store:
 
-> **What's fixed in `v1.0.1-beta.2`:** Disabled R8 JNI obfuscation so `shared_preferences_android` & Firebase plugin lookups work properly on launch, hardened startup so the UI opens immediately even offline, and served APKs via GitHub Pages with the proper `application/vnd.android.package-archive` header so Android Chrome launches the installer directly.
+- 🤖 **Android:** [Download VibeDeck for Android (.apk)](https://mrrykon.github.io/VibeDeck/VibeDeck-android.apk)
+- 🍎 **iOS:** [Open & Install VibeDeck for iOS](https://mrrykon.github.io/VibeDeck/ios/)
 
-<p align="center">
-  <a href="https://mrrykon.github.io/VibeDeck/VibeDeck-v1.0.1-beta.2-arm64-v8a.apk">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Download%20Test%20APK%20(arm64)-v1.0.1--beta.2%20(27.6%20MB)-00F5FF?style=for-the-badge" alt="Download VibeDeck Test APK (arm64-v8a)" />
-  </a>
-</p>
-
-- **Installer Portal (Recommended on Mobile):** https://mrrykon.github.io/VibeDeck/
-- **Direct APK — Android Phones (`arm64-v8a`, 27.6 MB):** https://mrrykon.github.io/VibeDeck/VibeDeck-v1.0.1-beta.2-arm64-v8a.apk
-- **Direct APK — Universal (all ABIs + emulators, 60.7 MB):** https://mrrykon.github.io/VibeDeck/VibeDeck-v1.0.1-beta.2.apk
-- **Release Notes Page:** https://github.com/MrRykon/VibeDeck/releases/tag/v1.0.1-beta.2
-- *Raw GitHub Fallbacks:* [arm64-v8a](https://github.com/MrRykon/VibeDeck/raw/apk-releases/VibeDeck-v1.0.1-beta.2-arm64-v8a.apk) • [Universal](https://github.com/MrRykon/VibeDeck/raw/apk-releases/VibeDeck-v1.0.1-beta.2.apk)
-
-| Build | File Size | SHA-256 |
-| :--- | :--- | :--- |
-| **`arm64-v8a` (recommended phone build)** | `27.6 MB` (`27,560,449` bytes) | `577f6f034f6616a1b98850394a7ff31fa81f447eaba83caa54981533d564307a` |
-| **Universal APK (all Android devices)** | `60.7 MB` (`60,729,575` bytes) | `c7651cf7b9ea02cb7ea62472dc72ab9341377181a150e0f4a32eccf59a2b1563` |
-
-| Field | Details |
-| :--- | :--- |
-| **Version** | `v1.0.1-beta.2` (`versionCode 7000` arm64 / `5000` universal) |
-| **Platform** | Android 7.0+ (API 24+) |
-| **Signing** | Debug-signed pre-publish test build (upgrades cleanly over `beta.1`) |
-
-### Quick Install on Android
-1. Open the **Installer Portal** or tap the **Download Test APK** button above on your Android phone.
-2. Tap the downloaded `VibeDeck-v1.0.1-beta.2-arm64-v8a.apk` (if Chrome's popup ever says *"Can't open file"*, open your phone's **Files / My Files → Downloads** folder and tap the APK from there).
-3. If prompted, enable **Install unknown apps** for your browser or Files app.
-4. Launch **VibeDeck** from your home screen!
-
-> **What works out of the box in this test APK:**
-> - ✅ **Offline Pass & Play Double-Six Dominoes** (2–4 players, drag-to-place & tap-to-snap, screen shake, haptics, pass-phone privacy curtain, confetti round-end modal)
-> - ✅ **Local Player Profile** (no login required, editable display name, 8 preset neon-cartoon avatars, global trophy points & per-game stats)
-> - ✅ **Decks & Custom Prompts Vault** (built-in themed decks + add/delete your own saved local prompts)
-> - ✅ **Live Google AdMob Test Ads** (pinned bottom `320×50` Banner Ad on Home Hub, cooldown-gated match-break Interstitial Ads, and Rewarded Ad test hook inside Profile & Stats)
-> - ⏳ **Online Party Rooms:** UI & Firebase Spark-tier architecture are fully wired; plug in your `google-services.json` and `GoogleService-Info.plist` (steps below) to activate live multiplayer!
-> - 🍎 **iOS Builds:** Compile with `flutter build ipa` on macOS with Xcode for TestFlight / App Store distribution.
+> - **Android (7.0+):** Tap the Android link to download `VibeDeck-android.apk`, then open it to install (allow *Install unknown apps* if prompted; if Chrome's toast says *"Can't open file"*, open **Files / My Files → Downloads** and tap `VibeDeck-android.apk`).
+> - **iOS (iPhone & iPad):** Tap the iOS link in **Safari** to play immediately, or tap **Share → Add to Home Screen** to install VibeDeck onto your Home Screen with its custom icon. *(Native App Store / TestFlight `.ipa` builds compile from `ios/` via `flutter build ipa` on macOS with Xcode.)*
 
 ---
 
