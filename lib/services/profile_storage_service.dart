@@ -262,6 +262,13 @@ class ProfileStorageService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> updateTableTheme(String themeId) async {
+    final theme = DominoTableThemes.byId(themeId);
+    _profile = _profile.copyWith(selectedTableThemeId: theme.id);
+    await _persist();
+    notifyListeners();
+  }
+
   Future<void> unlockAchievement(String achievementId) async {
     if (_profile.achievements.contains(achievementId)) return;
     final updated = List<String>.from(_profile.achievements)
@@ -293,6 +300,7 @@ class ProfileStorageService extends ChangeNotifier {
         .recordMatch(won: won, pointsEarned: safePoints);
     updatedStats[gameId] = nextStats;
 
+    final newGlobalPoints = _profile.globalLifetimePoints + safePoints;
     final updatedAchievements = List<String>.from(_profile.achievements);
     if (won && !updatedAchievements.contains('first_party_win')) {
       updatedAchievements.add('first_party_win');
@@ -301,9 +309,13 @@ class ProfileStorageService extends ChangeNotifier {
         !updatedAchievements.contains('streak_3')) {
       updatedAchievements.add('streak_3');
     }
+    if (newGlobalPoints >= 100 &&
+        !updatedAchievements.contains('century_club')) {
+      updatedAchievements.add('century_club');
+    }
 
     _profile = _profile.copyWith(
-      globalLifetimePoints: _profile.globalLifetimePoints + safePoints,
+      globalLifetimePoints: newGlobalPoints,
       perGameStats: updatedStats,
       achievements: updatedAchievements,
     );

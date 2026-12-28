@@ -177,6 +177,67 @@ abstract final class DominoTileSkins {
   }
 }
 
+/// Cosmetic tabletop felt themes for the 4-sided Dominoes arena.
+class DominoTableTheme {
+  const DominoTableTheme({
+    required this.id,
+    required this.name,
+    required this.feltStart,
+    required this.feltEnd,
+    required this.rimColor,
+    required this.accentColor,
+  });
+
+  final String id;
+  final String name;
+  final Color feltStart;
+  final Color feltEnd;
+  final Color rimColor;
+  final Color accentColor;
+}
+
+/// Catalog of playable Dominoes tabletop felt themes.
+abstract final class DominoTableThemes {
+  static const List<DominoTableTheme> all = [
+    DominoTableTheme(
+      id: 'midnight_slate',
+      name: 'Midnight Grid',
+      feltStart: Color(0xFF0D0F1A),
+      feltEnd: Color(0xFF141A30),
+      rimColor: Color(0xFF00F5FF),
+      accentColor: Color(0xFF00F5FF),
+    ),
+    DominoTableTheme(
+      id: 'emerald_club',
+      name: 'Domino Club Felt',
+      feltStart: Color(0xFF0A241C),
+      feltEnd: Color(0xFF10382B),
+      rimColor: Color(0xFFFFD166),
+      accentColor: Color(0xFF39FF14),
+    ),
+    DominoTableTheme(
+      id: 'sunset_arcade',
+      name: 'Sunset Arcade',
+      feltStart: Color(0xFF240E26),
+      feltEnd: Color(0xFF381430),
+      rimColor: Color(0xFFFF2E93),
+      accentColor: Color(0xFFFFD166),
+    ),
+    DominoTableTheme(
+      id: 'cyber_violet',
+      name: 'Cyber Matrix',
+      feltStart: Color(0xFF151030),
+      feltEnd: Color(0xFF21184A),
+      rimColor: Color(0xFF39FF14),
+      accentColor: Color(0xFF8B7CFF),
+    ),
+  ];
+
+  static DominoTableTheme byId(String id) {
+    return all.firstWhere((theme) => theme.id == id, orElse: () => all.first);
+  }
+}
+
 /// Per-game lifetime statistics stored on the device.
 class GameStats {
   const GameStats({
@@ -235,6 +296,7 @@ class PlayerProfile {
     this.unlockedCosmetics = const [],
     this.vibeTitle = 'Party Starter',
     this.selectedTileSkinId = 'classic_pearl',
+    this.selectedTableThemeId = 'midnight_slate',
     this.deviceTag,
     this.achievements = const [],
   });
@@ -246,12 +308,16 @@ class PlayerProfile {
   final List<String> unlockedCosmetics;
   final String vibeTitle;
   final String selectedTileSkinId;
+  final String selectedTableThemeId;
   final String? deviceTag;
   final List<String> achievements;
 
   PresetAvatar get avatar => PresetAvatars.byId(avatarId);
 
   DominoTileSkin get tileSkin => DominoTileSkins.byId(selectedTileSkinId);
+
+  DominoTableTheme get tableTheme =>
+      DominoTableThemes.byId(selectedTableThemeId);
 
   /// Dynamic neon party rank derived from global lifetime points.
   String get vibeRank {
@@ -273,6 +339,7 @@ class PlayerProfile {
     List<String>? unlockedCosmetics,
     String? vibeTitle,
     String? selectedTileSkinId,
+    String? selectedTableThemeId,
     String? deviceTag,
     List<String>? achievements,
   }) {
@@ -284,6 +351,7 @@ class PlayerProfile {
       unlockedCosmetics: unlockedCosmetics ?? this.unlockedCosmetics,
       vibeTitle: vibeTitle ?? this.vibeTitle,
       selectedTileSkinId: selectedTileSkinId ?? this.selectedTileSkinId,
+      selectedTableThemeId: selectedTableThemeId ?? this.selectedTableThemeId,
       deviceTag: deviceTag ?? this.deviceTag,
       achievements: achievements ?? this.achievements,
     );
@@ -297,6 +365,7 @@ class PlayerProfile {
     'unlockedCosmetics': unlockedCosmetics,
     'vibeTitle': vibeTitle,
     'selectedTileSkinId': selectedTileSkinId,
+    'selectedTableThemeId': selectedTableThemeId,
     'deviceTag': deviceTag,
     'achievements': achievements,
   };
@@ -336,6 +405,8 @@ class PlayerProfile {
       vibeTitle: (title == null || title.isEmpty) ? 'Party Starter' : title,
       selectedTileSkinId:
           (json['selectedTileSkinId'] as String?) ?? 'classic_pearl',
+      selectedTableThemeId:
+          (json['selectedTableThemeId'] as String?) ?? 'midnight_slate',
       deviceTag: json['deviceTag'] as String?,
       achievements: parsedAchievements,
     );

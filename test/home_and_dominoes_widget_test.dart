@@ -137,6 +137,11 @@ void main() {
     await tester.tap(find.text('Dominoes'));
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.text('Pass & Play (1 Phone)'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Pass & Play (1 Phone)'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Party Room (Online)'),
@@ -307,4 +312,109 @@ void main() {
       expect(find.text('SPIN THE VIBE WHEEL!'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    '4-player Dominoes seats 1 player per side with zero overflow on 360x780',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final services = await buildServices();
+      final players = [
+        DominoPlayer(id: 'p0', name: 'Bottom', avatarId: 'cyber_fox'),
+        DominoPlayer(id: 'p1', name: 'Left', avatarId: 'disco_skull'),
+        DominoPlayer(id: 'p2', name: 'Top', avatarId: 'acid_alien'),
+        DominoPlayer(id: 'p3', name: 'Right', avatarId: 'party_king'),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DominoesBoardScreen.passAndPlay(
+            players: players,
+            profileService: services.profileService,
+            initialPrivacyCurtain: false,
+            teamModeEnabled: true,
+            targetScore: 100,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('table_seat_bottom')), findsOneWidget);
+      expect(find.byKey(const ValueKey('table_seat_left')), findsOneWidget);
+      expect(find.byKey(const ValueKey('table_seat_top')), findsOneWidget);
+      expect(find.byKey(const ValueKey('table_seat_right')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Placing a domino animates a flying tile before snapping onto the chain',
+    (tester) async {
+      final services = await buildServices();
+      final players = [
+        DominoPlayer(id: 'p0', name: 'Alice', avatarId: 'cyber_fox'),
+        DominoPlayer(id: 'p1', name: 'Bob', avatarId: 'vibe_bot'),
+      ];
+      final engine = DominoesEngine(players: players);
+      engine.currentPlayerIndex = 0;
+      players[0].hand
+        ..clear()
+        ..add(const DominoTile(6, 6));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DominoesBoardScreen.passAndPlay(
+            players: players,
+            profileService: services.profileService,
+            initialEngine: engine,
+            initialPrivacyCurtain: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('PLAY FIRST TILE'), findsOneWidget);
+      final bottomSeat = find.byKey(const ValueKey('table_seat_bottom'));
+      final tileDraggable = find.descendant(
+        of: bottomSeat,
+        matching: find.byType(Draggable<DominoTile>),
+      );
+      await tester.tap(tileDraggable.first);
+      await tester.pump(const Duration(milliseconds: 120));
+
+      // Proves the tile flies smoothly across the tabletop instead of playing instantly.
+      expect(find.byKey(const ValueKey('flying_domino_tile')), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('flying_domino_tile')), findsNothing);
+      expect(find.text('PLAY FIRST TILE'), findsNothing);
+    },
+  );
+
+  testWidgets('Party Host Toolkit Who Goes 1st sheet picks a starting player', (
+    tester,
+  ) async {
+    final services = await buildServices();
+
+    await tester.pumpWidget(
+      VibeDeckApp(
+        profileService: services.profileService,
+        deckManager: services.deckManager,
+        partyService: FirebasePartyService.instance,
+        skipIntro: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('⚡ WHO GOES 1ST?'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('👑 PICK 1ST PLAYER'), findsOneWidget);
+    await tester.tap(find.text('👑 PICK 1ST PLAYER'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('GOES FIRST!'), findsOneWidget);
+  });
 }

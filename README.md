@@ -51,12 +51,20 @@ Test **VibeDeck** on your phone before publishing to Google Play or the App Stor
 - **Try It Anytime:** Tap **Simulate App Reinstall** inside **Profile & Stats** to preview the reinstall detection & recovery flow right away.
 
 ### Standout Party Features
+- **4-Sided Dominoes Tabletop (`1 Player Per Side`):** 4-player games seat **Bottom, Left, Top, and Right** around a live neon tabletop felt arena with face-down mini domino racks and glowing `TURN` halos.
+- **Realistic Tile Flight & Draw Animations:** Every player and AI bot visibly **lifts, aims, curves, rotates, and slams** their domino onto the matching glowing chain end with an expanding neon slam ripple, damped shake, haptics, and upright crosswise doubles — plus animated boneyard draws, online opponent flights, and a `Normal` / `Fast` speed toggle.
+- **2v2 Team Partners Mode:** Toggle **Team Cyan** (*Bottom + Top*) vs **Team Magenta** (*Left + Right*) in 4-player matches — round wins score only opposing team pips!
+- **Multi-Round Race-to-Target Tournaments:** Play **1 Round**, or race to **50 / 100 / 150 Pts** with live progress and a **Match Champion** finale modal.
+- **4 Live Tabletop Felt Themes:** Switch between **Midnight Grid**, **Domino Club Felt**, **Sunset Arcade**, and **Cyber Matrix** from Profile, Mode Selector, or the live board.
+- **Smart Move Hints & 0–6 Suit Counter:** Tap **💡 HINT** for tactical suggestions (All-Fives, doubles, high pips) and inspect the **0–6 Suit & Pip Tracker** sheet (`x / 7` played progress bars).
+- **Party Host Toolkit (`⚡ WHO GOES 1ST?`):** Bounded neon highlight sweep to randomly crown the starting player, plus a **Split 2v2 / Teams** roster generator right on the Home Hub.
+- **Interactive Sample Card Flipper:** Preview real built-in and custom prompts (with **Reveal Answer** toggles for Trivia) right inside the locked game preview dialogs.
 - **Solo vs Neon Bots:** Play offline against 1–3 AI opponents (`VoltBot`, `DiscoAI`, `AlienX`) on **Chill AI** or **Tactical Pro** difficulty (prefers All-Fives scoring moves).
 - **Vibe Spin Wheel:** Tap **🎡 VIBE SPIN** on the Home Hub for an 8-slice neon party wheel (*Host Goes 1st*, *All-Fives Round*, *Swap Seats*, *Blitz 15s*, *Youngest Deals*, *No Mercy*, *High Double*, *Wild Pick*).
 - **Optional House Rules:** Toggle **All-Fives Bonus ("Muggins")** (open ends summing to a multiple of 5 score instantly) and a **15s Blitz Turn Timer**.
 - **4 Domino Tile Skins:** Equip **Classic Pearl**, **Cyber Obsidian**, **Acid Arcade**, or unlock **Royal Gold** (100+ pts or Rewarded Ad hook) with automatic high-contrast neon pips on dark faces.
 - **Tabletop Vibe Taunts:** Tap quick reactions (`🔥 SLAM!`, `🧱 BLOCKED!`, `👀 SWEATING?`, `👑 TOO EASY`, `🎲 LUCKY!`) to pop animated floating cartoon speech bubbles over the board.
-- **Vibe Ranks & Achievements:** Progress from *Rookie Roller* → *Neon Hustler* → *Chain Architect* → *Domino Boss* → *Vibe Legend* and collect badges (*Device Bound*, *First Win*, *3-Win Streak*, *Comeback*).
+- **Vibe Ranks & Achievements:** Progress from *Rookie Roller* → *Neon Hustler* → *Chain Architect* → *Domino Boss* → *Vibe Legend* and collect badges (*Device Bound*, *First Win*, *3-Win Streak*, *100+ Club*, *Comeback*).
 
 ### Neon Party × 2D Cartoon Aesthetic
 Thick **3px rounded cartoon borders**, crisp hard offset shadows, tactile bouncy press animations, glowing active borders, smooth page transitions (`VibePageRoute`), haptic feedback, and bounded confetti bursts on wins.
@@ -166,21 +174,22 @@ lib/
 │   └── firebase_options.dart        # Firebase config placeholders + isConfigured guard
 ├── games/
 │   ├── game_definition.dart         # Shared VibeGameDefinition contract
-│   ├── dominoes_game.dart           # Active: Double-Six engine, Bots, All-Fives, Blitz, Skins & Taunts
+│   ├── dominoes_game.dart           # Active: 4-sided tabletop, flight animations, 2v2, Target, Hints & Bots
 │   ├── charades_game.dart           # Locked: Acid Lime themed prompt decks
 │   ├── never_have_i_ever_game.dart  # Locked: Hot Magenta themed prompt decks
 │   └── trivia_game.dart             # Locked: Warm Gold trivia decks with answers
 ├── models/
 │   ├── party_room.dart              # Firebase RTDB room/player/chain models
-│   ├── player_profile.dart          # Profile, 8 avatars, 4 titles, 4 tile skins, ranks & stats
+│   ├── player_profile.dart          # Profile, 8 avatars, 4 titles, 4 tile skins, 4 felt themes & ranks
 │   └── prompt_deck.dart             # Built-in decks & custom prompts models
 ├── screens/
 │   ├── vibe_loading_screen.dart     # Creative cascading-dominoes & equalizer loading screen
 │   ├── welcome_screen.dart          # First-time setup & reinstall profile recovery/replacement
 │   ├── vibe_spin_sheet.dart         # 8-slice neon party rule spinner wheel
-│   ├── home_hub_screen.dart         # Profile bar, Vibe Spin, game cards, Host/Join & Banner Ad
+│   ├── party_toolkit_sheets.dart    # Who Goes 1st highlighter sweep & 2v2/Team splitter
+│   ├── home_hub_screen.dart         # Profile bar, toolkit row, sample-card previews & Banner Ad
 │   ├── party_room_screen.dart       # Host/Join 4-char code lobby & Firebase setup card
-│   └── profile_stats_screen.dart    # Device Link, skins, achievements, stats & Prompts Vault
+│   └── profile_stats_screen.dart    # Device Link, skins, felt themes, achievements & Prompts Vault
 ├── services/
 │   ├── ad_manager.dart              # Google AdMob helper (test IDs, cooldown, reward hook)
 │   ├── deck_manager_service.dart    # Built-in decks + persisted local custom prompts
@@ -200,9 +209,9 @@ assets/
 firebase/
 └── database.rules.json              # Spark-tier RTDB rules & indexes
 test/
-├── dominoes_engine_test.dart        # Double-Six, orientation, draw/pass, All-Fives & Bot AI tests
-├── home_and_dominoes_widget_test.dart # Loading/Welcome/reinstall, Hub, Vibe Spin & board tests
-└── profile_and_decks_test.dart      # Scoring rule, DeviceVault, ranks, skins, decks & RTDB tests
+├── dominoes_engine_test.dart        # Double-Six, seats, orientation, 2v2 teams, Target, Hints & Bots
+├── home_and_dominoes_widget_test.dart # 4-sided 360x780, flying tile, Welcome, Spin & Toolkit tests
+└── profile_and_decks_test.dart      # Scoring rule, DeviceVault, felt themes, ranks & RTDB tests
 ```
 
 ## 🛠️ Development & Verification

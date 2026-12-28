@@ -127,6 +127,8 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                       const SizedBox(height: 16),
                       _buildTileSkinPicker(profile),
                       const SizedBox(height: 16),
+                      _buildTableThemePicker(profile),
+                      const SizedBox(height: 16),
                       _buildDominoStatsCard(dominoStats),
                       const SizedBox(height: 16),
                       _buildAchievementsCard(profile),
@@ -810,11 +812,102 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
     );
   }
 
+  Widget _buildTableThemePicker(PlayerProfile profile) {
+    return CartoonCard(
+      borderColor: VibeColors.comingSoonViolet,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.table_bar_rounded, color: VibeColors.comingSoonViolet),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Dominoes Tabletop Felt',
+                  style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              NeonBadge(label: 'ARENA', color: VibeColors.comingSoonViolet),
+            ],
+          ),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 2.1,
+            ),
+            itemCount: DominoTableThemes.all.length,
+            itemBuilder: (context, index) {
+              final theme = DominoTableThemes.all[index];
+              final selected = profile.selectedTableThemeId == theme.id;
+              return GestureDetector(
+                onTap: () => widget.profileService.updateTableTheme(theme.id),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [theme.feltStart, theme.feltEnd],
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: selected
+                          ? theme.rimColor
+                          : VibeColors.surfaceLight,
+                      width: selected ? 3 : 2,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        theme.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: VibeColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        selected ? 'EQUIPPED' : 'TAP TO APPLY',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: selected
+                              ? theme.rimColor
+                              : VibeColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAchievementsCard(PlayerProfile profile) {
     final badges = const [
       (id: 'device_linked', label: 'Device Bound', icon: '🔒'),
       (id: 'first_party_win', label: 'First Win', icon: '🏆'),
       (id: 'streak_3', label: '3-Win Streak', icon: '🔥'),
+      (id: 'century_club', label: '100+ Club', icon: '💎'),
       (id: 'comeback_legend', label: 'Comeback', icon: '📱'),
     ];
     return CartoonCard(

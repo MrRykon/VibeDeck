@@ -354,6 +354,24 @@ void main() {
         const PlayerProfile(globalLifetimePoints: 30).vibeRank,
         'Neon Hustler',
       );
+      expect(service.profile.achievements, contains('century_club'));
     });
+
+    test(
+      'persists Dominoes tabletop felt theme and falls back safely',
+      () async {
+        final prefs = await SharedPreferences.getInstance();
+        final service = ProfileStorageService(prefs);
+
+        expect(service.profile.selectedTableThemeId, 'midnight_slate');
+        await service.updateTableTheme('emerald_club');
+        final reloaded = ProfileStorageService(prefs);
+        expect(reloaded.profile.selectedTableThemeId, 'emerald_club');
+        expect(reloaded.profile.tableTheme.name, 'Domino Club Felt');
+
+        await reloaded.updateTableTheme('non_existent_theme');
+        expect(reloaded.profile.selectedTableThemeId, 'midnight_slate');
+      },
+    );
   });
 }

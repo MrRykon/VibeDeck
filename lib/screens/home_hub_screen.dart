@@ -12,6 +12,7 @@ import '../theme/vibe_theme.dart';
 import '../widgets/ad_banner_slot.dart';
 import '../widgets/cartoon_widgets.dart';
 import 'party_room_screen.dart';
+import 'party_toolkit_sheets.dart';
 import 'profile_stats_screen.dart';
 import 'vibe_spin_sheet.dart';
 
@@ -63,72 +64,172 @@ class HomeHubScreen extends StatelessWidget {
 
   void _showLockedGameDialog(BuildContext context, VibeGameDefinition game) {
     final deckNames = game.builtInDecks.map((d) => d.title).join(' • ');
+    final prompts = deckManager.getCombinedPrompts(game.id);
+    var sampleIndex = 0;
+    var showAnswer = false;
     showDialog<void>(
       context: context,
       builder: (dialogContext) {
-        return Dialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-            side: BorderSide(color: game.accentColor, width: 3),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                NeonBadge(
-                  label: 'LOCKED PREVIEW',
-                  color: game.accentColor,
-                  icon: Icons.lock_rounded,
-                  filled: true,
-                ),
-                const SizedBox(height: 12),
-                Icon(game.icon, color: game.accentColor, size: 42),
-                const SizedBox(height: 8),
-                Text(
-                  game.title,
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  game.rulesSummary,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    color: VibeColors.textMuted,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (deckNames.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    'Ready Decks: $deckNames',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final currentPrompt = prompts.isNotEmpty
+                ? prompts[sampleIndex % prompts.length]
+                : null;
+            return Dialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+                side: BorderSide(color: game.accentColor, width: 3),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    NeonBadge(
+                      label: 'LOCKED PREVIEW',
                       color: game.accentColor,
+                      icon: Icons.lock_rounded,
+                      filled: true,
                     ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                BouncyCartoonButton(
-                  backgroundColor: game.accentColor,
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text(
-                    'GOT IT',
-                    style: TextStyle(
-                      color: VibeColors.bgDeep,
-                      fontWeight: FontWeight.w900,
+                    const SizedBox(height: 12),
+                    Icon(game.icon, color: game.accentColor, size: 42),
+                    const SizedBox(height: 8),
+                    Text(
+                      game.title,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 8),
+                    Text(
+                      game.rulesSummary,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: VibeColors.textMuted,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (deckNames.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Ready Decks: $deckNames',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: game.accentColor,
+                        ),
+                      ),
+                    ],
+                    if (currentPrompt != null) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: VibeColors.bgDeep,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: game.accentColor.withValues(alpha: 0.8),
+                            width: 2.5,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              currentPrompt.isCustom
+                                  ? 'CUSTOM PROMPT PREVIEW'
+                                  : 'SAMPLE CARD #${(sampleIndex % prompts.length) + 1}/${prompts.length}',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.7,
+                                color: game.accentColor,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              currentPrompt.text,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w900,
+                                color: VibeColors.textPrimary,
+                              ),
+                            ),
+                            if (currentPrompt.secondaryText != null &&
+                                currentPrompt.secondaryText!.trim().isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: showAnswer
+                                    ? Text(
+                                        'Answer: ${currentPrompt.secondaryText!}',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: VibeColors.acidLime,
+                                        ),
+                                      )
+                                    : GestureDetector(
+                                        onTap: () => setDialogState(
+                                          () => showAnswer = true,
+                                        ),
+                                        child: Text(
+                                          '👁️ REVEAL ANSWER',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: game.accentColor,
+                                          ),
+                                        ),
+                                      ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      BouncyCartoonButton(
+                        height: 40,
+                        padding: EdgeInsets.zero,
+                        backgroundColor: VibeColors.surfaceLight,
+                        borderColor: game.accentColor,
+                        onPressed: () {
+                          setDialogState(() {
+                            sampleIndex = (sampleIndex + 1) % prompts.length;
+                            showAnswer = false;
+                          });
+                        },
+                        child: Text(
+                          '🃏 DRAW SAMPLE CARD',
+                          style: TextStyle(
+                            color: game.accentColor,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 12.5,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    BouncyCartoonButton(
+                      backgroundColor: game.accentColor,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: const Text(
+                        'GOT IT',
+                        style: TextStyle(
+                          color: VibeColors.bgDeep,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -223,10 +324,10 @@ class HomeHubScreen extends StatelessWidget {
                         ),
                         SliverToBoxAdapter(
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(18, 6, 18, 12),
-                            child: Row(
+                            padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
+                            child: const Row(
                               children: [
-                                const Text(
+                                Text(
                                   'VibeDeck',
                                   style: TextStyle(
                                     fontSize: 30,
@@ -234,30 +335,73 @@ class HomeHubScreen extends StatelessWidget {
                                     letterSpacing: -0.6,
                                   ),
                                 ),
-                                const SizedBox(width: 10),
-                                const NeonBadge(
+                                SizedBox(width: 10),
+                                NeonBadge(
                                   label: 'PARTY HUB',
                                   color: VibeColors.electricCyan,
                                 ),
-                                const Spacer(),
-                                SizedBox(
-                                  height: 36,
-                                  child: BouncyCartoonButton(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
+                              ],
+                            ),
+                          ),
+                        ),
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: SizedBox(
+                                    height: 38,
+                                    child: BouncyCartoonButton(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      backgroundColor: VibeColors.hotMagenta,
+                                      borderRadius: 12,
+                                      borderWidth: 2.5,
+                                      onPressed: () =>
+                                          VibeSpinSheet.show(context),
+                                      child: const Text(
+                                        '🎡 VIBE SPIN',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: VibeColors.textPrimary,
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
                                     ),
-                                    backgroundColor: VibeColors.hotMagenta,
-                                    borderRadius: 12,
-                                    borderWidth: 2.5,
-                                    onPressed: () =>
-                                        VibeSpinSheet.show(context),
-                                    child: const Text(
-                                      '🎡 VIBE SPIN',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w900,
-                                        color: VibeColors.textPrimary,
-                                        letterSpacing: 0.4,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: SizedBox(
+                                    height: 38,
+                                    child: BouncyCartoonButton(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      backgroundColor: VibeColors.surfaceLight,
+                                      borderColor: VibeColors.warmGold,
+                                      borderRadius: 12,
+                                      borderWidth: 2.5,
+                                      onPressed: () => WhoGoesFirstSheet.show(
+                                        context,
+                                        hostName:
+                                            profileService.profile.displayName,
+                                      ),
+                                      child: const Text(
+                                        '⚡ WHO GOES 1ST?',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: VibeColors.warmGold,
+                                          letterSpacing: 0.3,
+                                        ),
                                       ),
                                     ),
                                   ),

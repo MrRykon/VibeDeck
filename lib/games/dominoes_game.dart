@@ -23,6 +23,26 @@ enum DominoWinReason { emptyHand, blockedBoard }
 /// AI skill level for Solo vs Neon Bots matches.
 enum BotDifficulty { chill, tacticalPro }
 
+/// Physical side of the neon tabletop occupied by a player.
+enum TableSeat { bottom, left, top, right }
+
+/// Maps player count (2–4) onto tabletop seats so 4 players sit 1 per side.
+List<TableSeat> seatsForPlayerCount(int count) {
+  if (count <= 2) return const [TableSeat.bottom, TableSeat.top];
+  if (count == 3) {
+    return const [TableSeat.bottom, TableSeat.left, TableSeat.right];
+  }
+  return const [
+    TableSeat.bottom,
+    TableSeat.left,
+    TableSeat.top,
+    TableSeat.right,
+  ];
+}
+
+/// Playback speed for realistic Dominoes placement and draw animations.
+enum DominoAnimationSpeed { normal, fast }
+
 /// Canonical Double-Six domino tile (`0 <= left <= right <= 6`).
 class DominoTile {
   const DominoTile(int a, int b)
@@ -107,6 +127,8 @@ class DominoesEngine {
   DominoesEngine({
     required this.players,
     this.allFivesEnabled = false,
+    this.targetScore,
+    this.teamModeEnabled = false,
     math.Random? random,
   }) : _random = random ?? math.Random() {
     if (players.length < 2 || players.length > 4) {
@@ -117,10 +139,13 @@ class DominoesEngine {
 
   final List<DominoPlayer> players;
   final bool allFivesEnabled;
+  final int? targetScore;
+  final bool teamModeEnabled;
   final math.Random _random;
 
   final List<DominoTile> boneyard = [];
   final List<PlacedDomino> boardChain = [];
+  final List<int> teamScores = [0, 0];
 
   int? leftEnd;
   int? rightEnd;
@@ -134,6 +159,30 @@ class DominoesEngine {
   int lastRoundPoints = 0;
   int lastAllFivesBonus = 0;
 
+  /// True when 2v2 Team Partners mode is active on a 4-player table
+  /// (Team 0 / Cyan: seats 0 & 2, Team 1 / Magenta: seats 1 & 3).
+  bool get isTeamMatch => teamModeEnabled && players.length == 4;
+
+  /// Returns `0` (Team Cyan) or `1` (Team Magenta) for [playerIndex].
+  int teamForPlayer(int playerIndex) => playerIndex % 2;
+
+  /// Whether the full match (single round or Race-to-Target) has finished.
+  bool get isMatchOver {
+    if (!isRoundOver) return false;
+    final goal = targetScore;
+    if (goal == null) return true;
+    if (isTeamMatch) {
+      return teamScores[0] >= goal || teamScores[1] >= goal;
+    }
+    return players.any((p) => p.score >= goal);
+  }
+
+  /// Winning team index (`0` or `1`) once a 2v2 match finishes.
+  int? get matchWinnerTeamIndex {
+    if (!isMatchOver || !isTeamMatch) return null;
+    return teamScores[0] >= teamScores[1] ? 0 : 1;
+  }
+
   /// Generates all 28 unique Double-Six dominoes (`0-0` through `6-6`).
   static List<DominoTile> generateDoubleSixSet() {
     final tiles = <DominoTile>[];
@@ -145,7 +194,67 @@ class DominoesEngine {
     return tiles;
   }
 
+  /// Computes how a [tile] will be oriented when attached to [side].
+  static ({int displayLeft, int displayRight}) orientTileForChain({
+    required DominoTile tile,
+    required ChainEndSide side,
+    required bool chainIsEmpty,
+    required int? leftEnd,
+    required int? rightEnd,
+  }) {
+    if (chainIsEmpty || leftEnd == null || rightEnd == null) {
+      return (displayLeft: tile.left, displayRight: tile.right);
+    }
+    if (side == ChainEndSide.left) {
+      if (tile.right == leftEnd) {
+        return (displayLeft: tile.left, displayRight: tile.right);
+      }
+      return (displayLeft: tile.right, displayRight: tile.left);
+    }
+    if (tile.left == rightEnd) {
+      return (displayLeft: tile.left, displayRight: tile.right);
+    }
+    return (displayLeft: tile.right, displayRight: tile.left);
+  }
+
+  /// Counts how many tiles in [chain] contain each pip value `0..6` (max 7 each).
+  static Map<int, int> playedSuitCounts(List<PlacedDomino> chain) {
+    final counts = {for (var i = 0; i <= 6; i++) i: 0};
+    for (final placed in chain) {
+      counts[placed.tile.left] = (counts[placed.tile.left] ?? 0) + 1;
+      if (!placed.tile.isDouble) {
+        counts[placed.tile.right] = (counts[placed.tile.right] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  /// Previews the visual pip orientation of [tile] before mutating the board.
+  ({int displayLeft, int displayRight}) previewOrientedTile(
+    DominoTile tile,
+    ChainEndSide side,
+  ) {
+    return orientTileForChain(
+      tile: tile,
+      side: side,
+      chainIsEmpty: boardChain.isEmpty,
+      leftEnd: leftEnd,
+      rightEnd: rightEnd,
+    );
+  }
+
   DominoPlayer get currentPlayer => players[currentPlayerIndex];
+
+  /// Resets all round/team/player scores and starts a fresh match from Round 1.
+  void resetMatch({bool shuffle = true}) {
+    roundNumber = 0;
+    teamScores[0] = 0;
+    teamScores[1] = 0;
+    for (final p in players) {
+      p.score = 0;
+    }
+    startRound(shuffle: shuffle);
+  }
 
   /// Starts a new round: shuffles 28 tiles, deals hands (7 for 2p, 5 for 3–4p),
   /// leaves remaining tiles in the boneyard, and picks the starting player.
@@ -160,6 +269,7 @@ class DominoesEngine {
     winnerIndex = null;
     winReason = null;
     lastRoundPoints = 0;
+    lastAllFivesBonus = 0;
 
     final set = generateDoubleSixSet();
     if (shuffle) {
@@ -238,54 +348,36 @@ class DominoesEngine {
     if (!player.hand.contains(tile)) return false;
     if (!canPlaceTile(tile, side)) return false;
 
-    int displayLeft;
-    int displayRight;
-
+    final oriented = previewOrientedTile(tile, side);
     if (boardChain.isEmpty || leftEnd == null || rightEnd == null) {
-      displayLeft = tile.left;
-      displayRight = tile.right;
-      leftEnd = displayLeft;
-      rightEnd = displayRight;
+      leftEnd = oriented.displayLeft;
+      rightEnd = oriented.displayRight;
       boardChain.add(
         PlacedDomino(
           tile: tile,
-          displayLeft: displayLeft,
-          displayRight: displayRight,
+          displayLeft: oriented.displayLeft,
+          displayRight: oriented.displayRight,
           placedBy: player.id,
         ),
       );
     } else if (side == ChainEndSide.left) {
-      if (tile.right == leftEnd) {
-        displayLeft = tile.left;
-        displayRight = tile.right;
-      } else {
-        displayLeft = tile.right;
-        displayRight = tile.left;
-      }
-      leftEnd = displayLeft;
+      leftEnd = oriented.displayLeft;
       boardChain.insert(
         0,
         PlacedDomino(
           tile: tile,
-          displayLeft: displayLeft,
-          displayRight: displayRight,
+          displayLeft: oriented.displayLeft,
+          displayRight: oriented.displayRight,
           placedBy: player.id,
         ),
       );
     } else {
-      if (tile.left == rightEnd) {
-        displayLeft = tile.left;
-        displayRight = tile.right;
-      } else {
-        displayLeft = tile.right;
-        displayRight = tile.left;
-      }
-      rightEnd = displayRight;
+      rightEnd = oriented.displayRight;
       boardChain.add(
         PlacedDomino(
           tile: tile,
-          displayLeft: displayLeft,
-          displayRight: displayRight,
+          displayLeft: oriented.displayLeft,
+          displayRight: oriented.displayRight,
           placedBy: player.id,
         ),
       );
@@ -299,6 +391,9 @@ class DominoesEngine {
       final fivesScore = computeAllFivesPoints();
       if (fivesScore > 0) {
         player.score += fivesScore;
+        if (isTeamMatch) {
+          teamScores[teamForPlayer(playerIndex)] += fivesScore;
+        }
         lastAllFivesBonus = fivesScore;
       }
     }
@@ -323,6 +418,39 @@ class DominoesEngine {
         ? boardChain.first.displayLeft + boardChain.first.displayRight
         : leftEnd! + rightEnd!;
     return (total > 0 && total % 5 == 0) ? total : 0;
+  }
+
+  /// Suggests the highest-value legal move with a short human-readable reason.
+  ({DominoTile tile, ChainEndSide side, String reason})? recommendMove(
+    int playerIndex,
+  ) {
+    final hand = players[playerIndex].hand;
+    ({DominoTile tile, ChainEndSide side, int score, String reason})? best;
+
+    for (final tile in hand) {
+      for (final side in legalSidesFor(tile)) {
+        var heuristic = tile.pipSum;
+        var reason = 'High ${tile.pipSum}-pip drop';
+        if (allFivesEnabled) {
+          final simulatedSum = _simulateOpenSum(tile, side);
+          if (simulatedSum > 0 && simulatedSum % 5 == 0) {
+            heuristic += simulatedSum * 3;
+            reason = '🔥 Scores +$simulatedSum All-Fives!';
+          }
+        }
+        if (tile.isDouble) {
+          heuristic += 2;
+          if (!reason.startsWith('🔥')) {
+            reason = '👑 Drops double $tile';
+          }
+        }
+        if (best == null || heuristic > best.score) {
+          best = (tile: tile, side: side, score: heuristic, reason: reason);
+        }
+      }
+    }
+    if (best == null) return null;
+    return (tile: best.tile, side: best.side, reason: best.reason);
   }
 
   /// Chooses a legal move for a bot player based on [difficulty].
@@ -418,14 +546,22 @@ class DominoesEngine {
   }
 
   void _finishRound(int winningPlayerIndex, DominoWinReason reason) {
+    final winningTeam = teamForPlayer(winningPlayerIndex);
     var opponentPips = 0;
     for (var i = 0; i < players.length; i++) {
-      if (i != winningPlayerIndex) {
+      if (isTeamMatch) {
+        if (teamForPlayer(i) != winningTeam) {
+          opponentPips += players[i].remainingPips;
+        }
+      } else if (i != winningPlayerIndex) {
         opponentPips += players[i].remainingPips;
       }
     }
     final awarded = opponentPips < 5 ? 5 : opponentPips;
     players[winningPlayerIndex].score += awarded;
+    if (isTeamMatch) {
+      teamScores[winningTeam] += awarded;
+    }
     isRoundOver = true;
     winnerIndex = winningPlayerIndex;
     winReason = reason;
@@ -479,6 +615,8 @@ abstract final class DominoesGame {
     BotDifficulty difficulty = BotDifficulty.tacticalPro,
     bool allFivesEnabled = true,
     bool blitzEnabled = false,
+    int? targetScore,
+    bool teamModeEnabled = false,
   }) {
     final profile = profileService.profile;
     final botDefs = const [
@@ -511,6 +649,8 @@ abstract final class DominoesGame {
           profileService: profileService,
           allFivesEnabled: allFivesEnabled,
           blitzEnabled: blitzEnabled,
+          targetScore: targetScore,
+          teamModeEnabled: teamModeEnabled,
           initialPrivacyCurtain: false,
         ),
       ),
@@ -519,7 +659,8 @@ abstract final class DominoesGame {
 }
 
 /// Mode selector screen letting players pick offline Pass & Play, Solo vs Neon
-/// Bots, or online Party Room with optional All-Fives & Blitz house rules.
+/// Bots, or online Party Room with optional All-Fives, Blitz, Target Score,
+/// 2v2 Team Partners, and live Tabletop Felt themes.
 class DominoesModeSelectorScreen extends StatefulWidget {
   const DominoesModeSelectorScreen({
     super.key,
@@ -542,6 +683,8 @@ class _DominoesModeSelectorScreenState
   BotDifficulty _botDifficulty = BotDifficulty.tacticalPro;
   bool _allFivesEnabled = false;
   bool _blitzEnabled = false;
+  int? _targetScore;
+  bool _teamModeEnabled = false;
   late final List<TextEditingController> _controllers;
 
   @override
@@ -582,6 +725,8 @@ class _DominoesModeSelectorScreenState
           profileService: widget.profileService,
           allFivesEnabled: _allFivesEnabled,
           blitzEnabled: _blitzEnabled,
+          targetScore: _targetScore,
+          teamModeEnabled: _teamModeEnabled,
         ),
       ),
     );
@@ -595,11 +740,20 @@ class _DominoesModeSelectorScreenState
       difficulty: _botDifficulty,
       allFivesEnabled: _allFivesEnabled,
       blitzEnabled: _blitzEnabled,
+      targetScore: _targetScore,
+      teamModeEnabled: _teamModeEnabled,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final targetChoices = <({int? score, String label})>[
+      (score: null, label: '1 Round'),
+      (score: 50, label: '50 Pts'),
+      (score: 100, label: '100 Pts'),
+      (score: 150, label: '150 Pts'),
+    ];
+
     return VibeScaffoldBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -681,8 +835,145 @@ class _DominoesModeSelectorScreenState
                                 onChanged: (v) =>
                                     setState(() => _blitzEnabled = v),
                               ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                activeThumbColor: VibeColors.electricCyan,
+                                title: const Text(
+                                  '🤝 2v2 Team Partners (4 Seats)',
+                                  style: TextStyle(fontWeight: FontWeight.w800),
+                                ),
+                                subtitle: const Text(
+                                  'Bottom + Top (Cyan) vs Left + Right (Magenta) in 4-player games',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: VibeColors.textMuted,
+                                  ),
+                                ),
+                                value: _teamModeEnabled,
+                                onChanged: (v) =>
+                                    setState(() => _teamModeEnabled = v),
+                              ),
                             ],
                           ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Match Target',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.5,
+                            color: VibeColors.warmGold,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: targetChoices.map((choice) {
+                            final selected = _targetScore == choice.score;
+                            return Expanded(
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  right: choice.score == 150 ? 0 : 6,
+                                ),
+                                child: BouncyCartoonButton(
+                                  height: 36,
+                                  padding: EdgeInsets.zero,
+                                  borderRadius: 11,
+                                  borderWidth: 2,
+                                  backgroundColor: selected
+                                      ? VibeColors.warmGold
+                                      : VibeColors.bgDeep,
+                                  borderColor: selected
+                                      ? VibeColors.borderDark
+                                      : VibeColors.surfaceLight,
+                                  onPressed: () => setState(
+                                    () => _targetScore = choice.score,
+                                  ),
+                                  child: Text(
+                                    choice.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w900,
+                                      color: selected
+                                          ? VibeColors.bgDeep
+                                          : VibeColors.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Tabletop Felt',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.5,
+                            color: VibeColors.electricCyan,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ListenableBuilder(
+                          listenable: widget.profileService,
+                          builder: (context, _) {
+                            final activeId = widget
+                                .profileService
+                                .profile
+                                .selectedTableThemeId;
+                            return SizedBox(
+                              height: 36,
+                              child: ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: DominoTableThemes.all.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(width: 8),
+                                itemBuilder: (context, index) {
+                                  final theme = DominoTableThemes.all[index];
+                                  final selected = activeId == theme.id;
+                                  return GestureDetector(
+                                    onTap: () => widget.profileService
+                                        .updateTableTheme(theme.id),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          colors: [
+                                            theme.feltStart,
+                                            theme.feltEnd,
+                                          ],
+                                        ),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: selected
+                                              ? theme.rimColor
+                                              : VibeColors.surfaceLight,
+                                          width: selected ? 2.5 : 1.5,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        theme.name,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: selected
+                                              ? theme.rimColor
+                                              : VibeColors.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -1061,8 +1352,68 @@ class _DominoesModeSelectorScreenState
   }
 }
 
-/// Interactive Dominoes board screen supporting both offline Pass & Play and
-/// live Firebase Realtime Database Party Rooms (zero banner ads on board).
+/// Metadata for a player seated along one physical edge of the neon tabletop.
+class _SeatedPlayer {
+  const _SeatedPlayer({
+    required this.id,
+    required this.name,
+    required this.avatarId,
+    required this.handCount,
+    required this.score,
+    required this.isActive,
+    required this.isBot,
+    required this.seat,
+    this.teamIndex,
+  });
+
+  final String id;
+  final String name;
+  final String avatarId;
+  final int handCount;
+  final int score;
+  final bool isActive;
+  final bool isBot;
+  final TableSeat seat;
+  final int? teamIndex;
+}
+
+/// Active flying tile animation payload from a player's seat/hand to the chain.
+class _FlightData {
+  const _FlightData({
+    required this.tile,
+    required this.displayLeft,
+    required this.displayRight,
+    required this.start,
+    required this.end,
+    required this.sourceSeat,
+    required this.targetSide,
+    required this.landsVertical,
+    required this.isBoneyardBack,
+    required this.accentColor,
+  });
+
+  final DominoTile tile;
+  final int displayLeft;
+  final int displayRight;
+  final Offset start;
+  final Offset end;
+  final TableSeat sourceSeat;
+  final ChainEndSide? targetSide;
+  final bool landsVertical;
+  final bool isBoneyardBack;
+  final Color accentColor;
+}
+
+/// Expanding neon slam ripple centered on the landing domino.
+class _RippleData {
+  const _RippleData({required this.center, required this.color});
+
+  final Offset center;
+  final Color color;
+}
+
+/// Interactive 4-sided Dominoes tabletop supporting offline Pass & Play, Solo vs
+/// Neon Bots, and live Firebase Realtime Database Party Rooms (zero board ads).
 class DominoesBoardScreen extends StatefulWidget {
   const DominoesBoardScreen.passAndPlay({
     super.key,
@@ -1072,6 +1423,8 @@ class DominoesBoardScreen extends StatefulWidget {
     this.initialPrivacyCurtain = true,
     this.allFivesEnabled = false,
     this.blitzEnabled = false,
+    this.targetScore,
+    this.teamModeEnabled = false,
   }) : mode = GameSessionMode.passAndPlay,
        roomCode = null,
        partyRoom = null,
@@ -1090,7 +1443,9 @@ class DominoesBoardScreen extends StatefulWidget {
        initialEngine = null,
        initialPrivacyCurtain = false,
        allFivesEnabled = false,
-       blitzEnabled = false;
+       blitzEnabled = false,
+       targetScore = null,
+       teamModeEnabled = false;
 
   final GameSessionMode mode;
   final List<DominoPlayer> players;
@@ -1099,6 +1454,8 @@ class DominoesBoardScreen extends StatefulWidget {
   final bool initialPrivacyCurtain;
   final bool allFivesEnabled;
   final bool blitzEnabled;
+  final int? targetScore;
+  final bool teamModeEnabled;
 
   final String? roomCode;
   final PartyRoomState? partyRoom;
@@ -1110,10 +1467,23 @@ class DominoesBoardScreen extends StatefulWidget {
 }
 
 class _DominoesBoardScreenState extends State<DominoesBoardScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   DominoesEngine? _engine;
   final ScrollController _chainScrollController = ScrollController();
   late final AnimationController _shakeController;
+  late final AnimationController _flightController;
+  late final AnimationController _rippleController;
+
+  final GlobalKey _arenaStackKey = GlobalKey();
+  final GlobalKey _boardBoxKey = GlobalKey();
+  final GlobalKey _boneyardBadgeKey = GlobalKey();
+  final GlobalKey _emptyDropKey = GlobalKey();
+  final GlobalKey _leftDropKey = GlobalKey();
+  final GlobalKey _rightDropKey = GlobalKey();
+  final Map<TableSeat, GlobalKey> _seatAnchorKeys = {
+    for (final seat in TableSeat.values) seat: GlobalKey(),
+  };
+
   Timer? _botTimer;
   Timer? _blitzTimer;
   Timer? _tauntTimer;
@@ -1130,6 +1500,14 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
   bool _privacyCurtainEnabled = true;
   bool _isHandHidden = false;
   DominoTile? _selectedTileForChoice;
+  DominoTile? _hintedTile;
+  DominoTile? _flyingHandTile;
+  _FlightData? _activeFlight;
+  _RippleData? _activeRipple;
+  bool _isAnimatingMove = false;
+  int? _hiddenOnlineChainIndex;
+  DominoAnimationSpeed _animSpeed = DominoAnimationSpeed.normal;
+
   String? _statusBanner;
   String? _activeTaunt;
   int _blitzRemaining = _blitzTurnSeconds;
@@ -1146,12 +1524,28 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
       vsync: this,
       duration: const Duration(milliseconds: 220),
     );
+    _flightController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    );
+    _rippleController =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 360),
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.completed && mounted) {
+            setState(() => _activeRipple = null);
+          }
+        });
+
     if (widget.mode == GameSessionMode.passAndPlay) {
       _engine =
           widget.initialEngine ??
           DominoesEngine(
             players: widget.players,
             allFivesEnabled: widget.allFivesEnabled,
+            targetScore: widget.targetScore,
+            teamModeEnabled: widget.teamModeEnabled,
           );
       _scheduleBotTurnIfNeeded();
       _restartBlitzTimer();
@@ -1169,6 +1563,10 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
       if (newRound != oldRound) {
         _onlineRoundModalShown = false;
         _selectedTileForChoice = null;
+        _hintedTile = null;
+        _hiddenOnlineChainIndex = null;
+      } else {
+        _maybeAnimateOnlineOpponentMove(oldWidget.partyRoom, widget.partyRoom);
       }
       _maybeRecordOnlineRoundEnd();
     }
@@ -1181,6 +1579,8 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     _tauntTimer?.cancel();
     _chainScrollController.dispose();
     _shakeController.dispose();
+    _flightController.dispose();
+    _rippleController.dispose();
     super.dispose();
   }
 
@@ -1189,9 +1589,171 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
   bool get _isCurrentPlayerBot =>
       !_isOnline && (_engine?.currentPlayer.isBot ?? false);
 
+  Duration get _placeDuration => _animSpeed == DominoAnimationSpeed.fast
+      ? const Duration(milliseconds: 260)
+      : const Duration(milliseconds: 520);
+
+  Duration get _drawDuration => _animSpeed == DominoAnimationSpeed.fast
+      ? const Duration(milliseconds: 180)
+      : const Duration(milliseconds: 320);
+
+  Duration get _botThinkDuration => _animSpeed == DominoAnimationSpeed.fast
+      ? const Duration(milliseconds: 260)
+      : const Duration(milliseconds: 520);
+
+  List<_SeatedPlayer> _buildSeatedPlayers() {
+    if (_isOnline) {
+      final ordered = widget.partyRoom?.orderedPlayers ?? const [];
+      if (ordered.isEmpty) return const [];
+      final myIdx = ordered.indexWhere((p) => p.uid == widget.localUid);
+      final anchor = myIdx >= 0 ? myIdx : 0;
+      final seats = seatsForPlayerCount(ordered.length);
+      return List.generate(ordered.length, (rel) {
+        final p = ordered[(anchor + rel) % ordered.length];
+        return _SeatedPlayer(
+          id: p.uid,
+          name: p.name,
+          avatarId: p.avatar,
+          handCount: p.handCount,
+          score: p.score,
+          isActive: p.uid == widget.partyRoom?.currentTurn,
+          isBot: false,
+          seat: seats[rel],
+        );
+      });
+    }
+
+    final engine = _engine!;
+    final seats = seatsForPlayerCount(engine.players.length);
+    return List.generate(engine.players.length, (i) {
+      final p = engine.players[i];
+      return _SeatedPlayer(
+        id: p.id,
+        name: p.name,
+        avatarId: p.avatarId,
+        handCount: p.hand.length,
+        score: p.score,
+        isActive: i == engine.currentPlayerIndex,
+        isBot: p.isBot,
+        seat: seats[i],
+        teamIndex: engine.isTeamMatch ? engine.teamForPlayer(i) : null,
+      );
+    });
+  }
+
+  TableSeat _seatForPlayerId(String playerId) {
+    for (final s in _buildSeatedPlayers()) {
+      if (s.id == playerId) return s.seat;
+    }
+    return TableSeat.top;
+  }
+
+  Offset _fallbackSeatOffset(TableSeat seat, Size arenaSize) {
+    return switch (seat) {
+      TableSeat.bottom => Offset(
+        arenaSize.width * 0.5,
+        arenaSize.height * 0.84,
+      ),
+      TableSeat.top => Offset(arenaSize.width * 0.5, arenaSize.height * 0.08),
+      TableSeat.left => Offset(arenaSize.width * 0.08, arenaSize.height * 0.42),
+      TableSeat.right => Offset(
+        arenaSize.width * 0.92,
+        arenaSize.height * 0.42,
+      ),
+    };
+  }
+
+  Offset? _centerOfKey(GlobalKey key) {
+    final stackCtx = _arenaStackKey.currentContext;
+    final targetCtx = key.currentContext;
+    if (stackCtx == null || targetCtx == null) return null;
+    final stackBox = stackCtx.findRenderObject() as RenderBox?;
+    final targetBox = targetCtx.findRenderObject() as RenderBox?;
+    if (stackBox == null ||
+        targetBox == null ||
+        !stackBox.hasSize ||
+        !targetBox.hasSize) {
+      return null;
+    }
+    return stackBox.globalToLocal(
+      targetBox.localToGlobal(targetBox.size.center(Offset.zero)),
+    );
+  }
+
+  Offset? _centerOfContext(BuildContext? ctx) {
+    final stackCtx = _arenaStackKey.currentContext;
+    if (stackCtx == null || ctx == null || !ctx.mounted) return null;
+    final stackBox = stackCtx.findRenderObject() as RenderBox?;
+    final targetBox = ctx.findRenderObject() as RenderBox?;
+    if (stackBox == null ||
+        targetBox == null ||
+        !stackBox.hasSize ||
+        !targetBox.hasSize) {
+      return null;
+    }
+    return stackBox.globalToLocal(
+      targetBox.localToGlobal(targetBox.size.center(Offset.zero)),
+    );
+  }
+
+  Offset _resolveTargetOffset(ChainEndSide side, bool chainIsEmpty) {
+    final stackCtx = _arenaStackKey.currentContext;
+    final stackBox = stackCtx?.findRenderObject() as RenderBox?;
+    final arenaSize = (stackBox != null && stackBox.hasSize)
+        ? stackBox.size
+        : const Size(360, 600);
+
+    final raw = chainIsEmpty
+        ? _centerOfKey(_emptyDropKey)
+        : _centerOfKey(
+            side == ChainEndSide.left ? _leftDropKey : _rightDropKey,
+          );
+    final boardFallback =
+        _centerOfKey(_boardBoxKey) ??
+        Offset(arenaSize.width * 0.5, arenaSize.height * 0.42);
+    final candidate = raw ?? boardFallback;
+
+    final boardCtx = _boardBoxKey.currentContext;
+    final boardBox = boardCtx?.findRenderObject() as RenderBox?;
+    if (stackBox != null &&
+        boardBox != null &&
+        stackBox.hasSize &&
+        boardBox.hasSize) {
+      final topLeft = stackBox.globalToLocal(
+        boardBox.localToGlobal(Offset.zero),
+      );
+      final rect = topLeft & boardBox.size;
+      final minX = rect.left + 32;
+      final maxX = math.max(minX, rect.right - 32);
+      final minY = rect.top + 36;
+      final maxY = math.max(minY, rect.bottom - 36);
+      return Offset(
+        candidate.dx.clamp(minX, maxX),
+        candidate.dy.clamp(minY, maxY),
+      );
+    }
+    return candidate;
+  }
+
+  Offset _resolveSeatStartOffset(TableSeat seat) {
+    final stackCtx = _arenaStackKey.currentContext;
+    final stackBox = stackCtx?.findRenderObject() as RenderBox?;
+    final arenaSize = (stackBox != null && stackBox.hasSize)
+        ? stackBox.size
+        : const Size(360, 600);
+    return _centerOfKey(_seatAnchorKeys[seat]!) ??
+        _fallbackSeatOffset(seat, arenaSize);
+  }
+
   void _triggerImpactFeedback() {
     HapticFeedback.mediumImpact();
     _shakeController.forward(from: 0);
+  }
+
+  void _spawnImpactRipple(Offset center, Color color) {
+    if (!mounted) return;
+    setState(() => _activeRipple = _RippleData(center: center, color: color));
+    _rippleController.forward(from: 0);
   }
 
   void _showTaunt(String taunt) {
@@ -1200,6 +1762,40 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     setState(() => _activeTaunt = taunt);
     _tauntTimer = Timer(const Duration(milliseconds: 1400), () {
       if (mounted) setState(() => _activeTaunt = null);
+    });
+  }
+
+  void _cycleTableTheme() {
+    HapticFeedback.selectionClick();
+    final themes = DominoTableThemes.all;
+    final currentId = widget.profileService.profile.selectedTableThemeId;
+    final idx = themes.indexWhere((t) => t.id == currentId);
+    final next = themes[(idx + 1) % themes.length];
+    widget.profileService.updateTableTheme(next.id);
+    setState(() => _statusBanner = '🎨 Felt switched to ${next.name}');
+  }
+
+  void _toggleAnimSpeed() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _animSpeed = _animSpeed == DominoAnimationSpeed.normal
+          ? DominoAnimationSpeed.fast
+          : DominoAnimationSpeed.normal;
+      _statusBanner = _animSpeed == DominoAnimationSpeed.fast
+          ? '⏩ Fast animations ON'
+          : '🎬 Normal realistic animations ON';
+    });
+  }
+
+  void _showHint() {
+    if (_isOnline || _engine == null || !_isMyTurn || _isRoundOver) return;
+    final rec = _engine!.recommendMove(_engine!.currentPlayerIndex);
+    if (rec == null) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _hintedTile = rec.tile;
+      _statusBanner =
+          '💡 Hint: Play ${rec.tile} on ${rec.side.name.toUpperCase()} (${rec.reason})';
     });
   }
 
@@ -1230,8 +1826,9 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     final current = _engine!.currentPlayer;
     if (!current.isBot) return;
 
-    _botTimer = Timer(const Duration(milliseconds: 600), () async {
+    _botTimer = Timer(_botThinkDuration, () async {
       if (!mounted || _engine == null || _engine!.isRoundOver) return;
+      if (_isAnimatingMove) return;
       final idx = _engine!.currentPlayerIndex;
       if (!_engine!.players[idx].isBot) return;
 
@@ -1243,7 +1840,7 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
         await _attemptPlaceTile(move.tile, move.side);
       } else if (_engine!.boneyard.isNotEmpty) {
         await _handleDrawTile();
-        _scheduleBotTurnIfNeeded();
+        if (mounted) _scheduleBotTurnIfNeeded();
       } else {
         await _handlePassTurn();
       }
@@ -1258,10 +1855,67 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
           : _chainScrollController.position.maxScrollExtent;
       _chainScrollController.animateTo(
         target,
-        duration: const Duration(milliseconds: 260),
+        duration: const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,
       );
     });
+  }
+
+  Future<void> _maybeAnimateOnlineOpponentMove(
+    PartyRoomState? oldRoom,
+    PartyRoomState? newRoom,
+  ) async {
+    if (oldRoom == null || newRoom == null || _isAnimatingMove) return;
+    final oldChain = oldRoom.boardChain;
+    final newChain = newRoom.boardChain;
+    if (newChain.length != oldChain.length + 1) return;
+
+    final addedLeft =
+        oldChain.isNotEmpty &&
+        (newChain.first.tileLeft != oldChain.first.tileLeft ||
+            newChain.first.tileRight != oldChain.first.tileRight ||
+            newChain.first.placedBy != oldChain.first.placedBy);
+    final placedIndex = addedLeft ? 0 : newChain.length - 1;
+    final entry = newChain[placedIndex];
+    if (entry.placedBy == widget.localUid) return;
+
+    final side = addedLeft ? ChainEndSide.left : ChainEndSide.right;
+    final tile = DominoTile(entry.tileLeft, entry.tileRight);
+    final sourceSeat = _seatForPlayerId(entry.placedBy);
+    final start = _resolveSeatStartOffset(sourceSeat);
+    final end = _resolveTargetOffset(side, oldChain.isEmpty);
+
+    _isAnimatingMove = true;
+    _hiddenOnlineChainIndex = placedIndex;
+    setState(() {
+      _activeFlight = _FlightData(
+        tile: tile,
+        displayLeft: entry.displayLeft,
+        displayRight: entry.displayRight,
+        start: start,
+        end: end,
+        sourceSeat: sourceSeat,
+        targetSide: side,
+        landsVertical: tile.isDouble,
+        isBoneyardBack: false,
+        accentColor: VibeColors.electricCyan,
+      );
+    });
+
+    _flightController.duration = const Duration(milliseconds: 420);
+    try {
+      await _flightController.forward(from: 0).orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _activeFlight = null;
+      _hiddenOnlineChainIndex = null;
+      _isAnimatingMove = false;
+    });
+    _triggerImpactFeedback();
+    _spawnImpactRipple(end, VibeColors.electricCyan);
   }
 
   void _maybeRecordOnlineRoundEnd() {
@@ -1296,7 +1950,11 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     }
   }
 
-  Future<void> _handleTileTap(DominoTile tile) async {
+  Future<void> _handleTileTap(
+    DominoTile tile, {
+    BuildContext? sourceTileContext,
+  }) async {
+    if (_isAnimatingMove) return;
     final sides = _legalSidesFor(tile);
     if (sides.isEmpty) {
       HapticFeedback.selectionClick();
@@ -1307,7 +1965,11 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     }
 
     if (sides.length == 1) {
-      await _attemptPlaceTile(tile, sides.first);
+      await _attemptPlaceTile(
+        tile,
+        sides.first,
+        sourceTileContext: sourceTileContext,
+      );
     } else {
       setState(() {
         _selectedTileForChoice = tile;
@@ -1316,10 +1978,94 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     }
   }
 
-  Future<void> _attemptPlaceTile(DominoTile tile, ChainEndSide side) async {
+  Future<void> _attemptPlaceTile(
+    DominoTile tile,
+    ChainEndSide side, {
+    BuildContext? sourceTileContext,
+    bool fromDragDrop = false,
+  }) async {
+    if (_isAnimatingMove) return;
+
+    final chainIsEmpty = _chain.isEmpty;
+    if (!_isOnline) {
+      final engine = _engine!;
+      if (!engine.canPlaceTile(tile, side)) {
+        setState(() => _statusBanner = 'That tile does not match that end.');
+        return;
+      }
+    }
+
+    final oriented = DominoesEngine.orientTileForChain(
+      tile: tile,
+      side: side,
+      chainIsEmpty: chainIsEmpty,
+      leftEnd: _leftEnd,
+      rightEnd: _rightEnd,
+    );
+
+    final actorSeat = _isOnline
+        ? TableSeat.bottom
+        : _seatForPlayerId(_engine!.currentPlayer.id);
+    final actorName = _isOnline
+        ? widget.profileService.profile.displayName
+        : _engine!.currentPlayer.name;
+    final accentColor = _isOnline
+        ? VibeColors.acidLime
+        : (_engine!.currentPlayer.isBot
+              ? VibeColors.comingSoonViolet
+              : VibeColors.electricCyan);
+
+    _scrollChainToEnd(side);
+    final endOffset = _resolveTargetOffset(side, chainIsEmpty);
+    final startOffset = fromDragDrop
+        ? endOffset + const Offset(0, -28)
+        : (actorSeat == TableSeat.bottom && sourceTileContext != null)
+        ? (_centerOfContext(sourceTileContext) ??
+              _resolveSeatStartOffset(actorSeat))
+        : _resolveSeatStartOffset(actorSeat);
+
+    _blitzTimer?.cancel();
+    _isAnimatingMove = true;
+    setState(() {
+      _selectedTileForChoice = null;
+      _hintedTile = null;
+      _flyingHandTile = (actorSeat == TableSeat.bottom) ? tile : null;
+      _activeFlight = _FlightData(
+        tile: tile,
+        displayLeft: oriented.displayLeft,
+        displayRight: oriented.displayRight,
+        start: startOffset,
+        end: endOffset,
+        sourceSeat: actorSeat,
+        targetSide: side,
+        landsVertical: tile.isDouble,
+        isBoneyardBack: false,
+        accentColor: accentColor,
+      );
+      if (!_isOnline && _engine!.currentPlayer.isBot) {
+        _statusBanner = '🤖 $actorName placing $tile...';
+      }
+    });
+
+    _flightController.duration = fromDragDrop
+        ? const Duration(milliseconds: 220)
+        : _placeDuration;
+    try {
+      await _flightController.forward(from: 0).orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted) return;
+
+    setState(() {
+      _activeFlight = null;
+      _flyingHandTile = null;
+    });
+
     if (_isOnline) {
       final service = widget.partyService;
       final code = widget.roomCode;
+      _isAnimatingMove = false;
       if (service == null || code == null) return;
       try {
         await service.submitDominoMove(
@@ -1329,13 +2075,10 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
           placeOnLeft: side == ChainEndSide.left,
         );
         _triggerImpactFeedback();
-        setState(() {
-          _selectedTileForChoice = null;
-          _statusBanner = null;
-        });
-        _scrollChainToEnd(side);
+        _spawnImpactRipple(endOffset, accentColor);
+        if (mounted) setState(() => _statusBanner = null);
       } catch (error) {
-        setState(() => _statusBanner = 'Move rejected: $error');
+        if (mounted) setState(() => _statusBanner = 'Move rejected: $error');
       }
       return;
     }
@@ -1344,20 +2087,21 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     final activeIdx = engine.currentPlayerIndex;
     final prevTurn = activeIdx;
     final ok = engine.placeTile(activeIdx, tile, side);
+    _isAnimatingMove = false;
     if (!ok) {
       setState(() => _statusBanner = 'That tile does not match that end.');
       return;
     }
 
     _triggerImpactFeedback();
+    _spawnImpactRipple(endOffset, accentColor);
     _scrollChainToEnd(side);
 
     final fivesBonus = engine.lastAllFivesBonus;
     setState(() {
-      _selectedTileForChoice = null;
       _statusBanner = fivesBonus > 0
-          ? '🔥 +$fivesBonus ALL-FIVES BONUS!'
-          : null;
+          ? '🔥 $actorName scored +$fivesBonus ALL-FIVES!'
+          : '$actorName placed [${oriented.displayLeft}|${oriented.displayRight}]';
       if (!engine.isRoundOver &&
           _privacyCurtainEnabled &&
           engine.currentPlayerIndex != prevTurn &&
@@ -1384,27 +2128,76 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
   }
 
   Future<void> _handleDrawTile() async {
+    if (_isAnimatingMove) return;
+
+    final actorSeat = _isOnline
+        ? TableSeat.bottom
+        : _seatForPlayerId(_engine!.currentPlayer.id);
+    final stackCtx = _arenaStackKey.currentContext;
+    final stackBox = stackCtx?.findRenderObject() as RenderBox?;
+    final arenaSize = (stackBox != null && stackBox.hasSize)
+        ? stackBox.size
+        : const Size(360, 600);
+    final startOffset =
+        _centerOfKey(_boneyardBadgeKey) ??
+        Offset(arenaSize.width * 0.72, arenaSize.height * 0.18);
+    final endOffset = _resolveSeatStartOffset(actorSeat);
+
+    _isAnimatingMove = true;
+    setState(() {
+      _activeFlight = _FlightData(
+        tile: const DominoTile(0, 0),
+        displayLeft: 0,
+        displayRight: 0,
+        start: startOffset,
+        end: endOffset,
+        sourceSeat: TableSeat.top,
+        targetSide: null,
+        landsVertical: true,
+        isBoneyardBack: true,
+        accentColor: VibeColors.warmGold,
+      );
+    });
+
+    _flightController.duration = _drawDuration;
+    try {
+      await _flightController.forward(from: 0).orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted) return;
+
+    setState(() => _activeFlight = null);
+
     if (_isOnline) {
       final service = widget.partyService;
       final code = widget.roomCode;
+      _isAnimatingMove = false;
       if (service == null || code == null) return;
       await service.drawDominoTile(code);
       HapticFeedback.lightImpact();
-      setState(() => _statusBanner = 'Drew a tile from the boneyard.');
+      if (mounted) {
+        setState(() => _statusBanner = 'Drew a tile from the boneyard.');
+      }
       return;
     }
 
     final engine = _engine!;
+    final actorName = engine.currentPlayer.name;
     final drawn = engine.drawFromBoneyard(engine.currentPlayerIndex);
+    _isAnimatingMove = false;
     if (drawn != null) {
       HapticFeedback.lightImpact();
       setState(() {
-        _statusBanner = 'Drew $drawn from the boneyard!';
+        _statusBanner = engine.currentPlayer.isBot
+            ? '🤖 $actorName drew a tile!'
+            : 'Drew $drawn from the boneyard!';
       });
     }
   }
 
   Future<void> _handlePassTurn() async {
+    if (_isAnimatingMove) return;
     if (_isOnline) {
       final service = widget.partyService;
       final code = widget.roomCode;
@@ -1416,13 +2209,15 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     }
 
     final engine = _engine!;
+    final actorName = engine.currentPlayer.name;
     final ok = engine.passTurn(engine.currentPlayerIndex);
     if (!ok) return;
 
     HapticFeedback.selectionClick();
     setState(() {
       _selectedTileForChoice = null;
-      _statusBanner = 'Turn passed.';
+      _hintedTile = null;
+      _statusBanner = '$actorName passed turn.';
       if (!engine.isRoundOver &&
           _privacyCurtainEnabled &&
           !engine.currentPlayer.isBot) {
@@ -1505,6 +2300,113 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
       ? widget.partyRoom?.status == PartyRoomStatus.finished
       : _engine!.isRoundOver;
 
+  void _showSuitTrackerSheet() {
+    final counts = DominoesEngine.playedSuitCounts(_chain);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) {
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: CartoonCard(
+            borderColor: VibeColors.electricCyan,
+            glow: true,
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.analytics_rounded,
+                      color: VibeColors.electricCyan,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Suit & Pip Tracker (0–6)',
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    NeonBadge(
+                      label: 'BONE: $_boneyardCount',
+                      color: VibeColors.warmGold,
+                    ),
+                  ],
+                ),
+                if (!_isOnline && _engine!.isTeamMatch) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Team Cyan: ${_engine!.teamScores[0]}  •  Team Magenta: ${_engine!.teamScores[1]}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w900,
+                      color: VibeColors.electricCyan,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                ...List.generate(7, (suit) {
+                  final played = counts[suit] ?? 0;
+                  final ratio = (played / 7.0).clamp(0.0, 1.0);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 28,
+                          child: Text(
+                            '[$suit]',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              color: VibeColors.warmGold,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: LinearProgressIndicator(
+                              value: ratio,
+                              minHeight: 10,
+                              backgroundColor: VibeColors.bgDeep,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                played >= 7
+                                    ? VibeColors.hotMagenta
+                                    : VibeColors.electricCyan,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 36,
+                          child: Text(
+                            '$played/7',
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: VibeColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showRoundEndModal() {
     showDialog<void>(
       context: context,
@@ -1515,6 +2417,10 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
         PresetAvatar winnerAvatar = PresetAvatars.all.first;
         String reasonLabel = 'DOMINO!';
         int pointsAwarded = 0;
+        bool isMatchChampion = false;
+        bool isTeamMatch = false;
+        List<int> teamScores = const [0, 0];
+        int? targetScore;
         List<({String name, String avatarId, int score, int? pipsLeft})> rows =
             [];
 
@@ -1539,12 +2445,22 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
               .toList();
         } else {
           final engine = _engine!;
+          isTeamMatch = engine.isTeamMatch;
+          teamScores = List<int>.from(engine.teamScores);
+          targetScore = engine.targetScore;
+          isMatchChampion = targetScore != null && engine.isMatchOver;
           final winner = engine.players[engine.winnerIndex ?? 0];
-          winnerName = winner.name;
+          winnerName = isMatchChampion && isTeamMatch
+              ? (engine.matchWinnerTeamIndex == 0
+                    ? 'TEAM CYAN'
+                    : 'TEAM MAGENTA')
+              : winner.name;
           winnerAvatar = PresetAvatars.byId(winner.avatarId);
-          reasonLabel = engine.winReason == DominoWinReason.blockedBoard
-              ? 'BLOCKED BOARD!'
-              : 'DOMINO!';
+          reasonLabel = isMatchChampion
+              ? '🏆 MATCH CHAMPION!'
+              : (engine.winReason == DominoWinReason.blockedBoard
+                    ? 'BLOCKED BOARD!'
+                    : 'DOMINO!');
           pointsAwarded = engine.lastRoundPoints;
           rows = engine.players
               .map(
@@ -1559,9 +2475,12 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
         }
 
         final isHost = !isOnline || widget.partyRoom?.hostId == widget.localUid;
+        final nextLabel = !isHost
+            ? 'WAITING...'
+            : (isMatchChampion ? 'NEW MATCH' : 'NEXT ROUND');
 
         return Dialog(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1582,8 +2501,9 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
                 const SizedBox(height: 10),
                 Text(
                   '$winnerName Wins!',
+                  textAlign: TextAlign.center,
                   style: const TextStyle(
-                    fontSize: 24,
+                    fontSize: 22,
                     fontWeight: FontWeight.w900,
                     color: VibeColors.textPrimary,
                   ),
@@ -1592,11 +2512,65 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
                 Text(
                   '+$pointsAwarded pts this round',
                   style: const TextStyle(
-                    fontSize: 16,
+                    fontSize: 15,
                     fontWeight: FontWeight.w800,
                     color: VibeColors.acidLime,
                   ),
                 ),
+                if (isTeamMatch) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(
+                            color: VibeColors.electricCyan.withValues(
+                              alpha: 0.16,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: VibeColors.electricCyan,
+                              width: 2,
+                            ),
+                          ),
+                          child: Text(
+                            'CYAN: ${teamScores[0]}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              color: VibeColors.electricCyan,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(
+                            color: VibeColors.hotMagenta.withValues(
+                              alpha: 0.16,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: VibeColors.hotMagenta,
+                              width: 2,
+                            ),
+                          ),
+                          child: Text(
+                            'MAGENTA: ${teamScores[1]}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              color: VibeColors.hotMagenta,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 10),
                 NeonBadge(
                   label: isOnline
@@ -1606,6 +2580,9 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
                 ),
                 const SizedBox(height: 14),
                 ...rows.map((r) {
+                  final scoreText = targetScore != null
+                      ? '${r.score}/$targetScore'
+                      : '${r.score} pts';
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Container(
@@ -1631,6 +2608,8 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
                           Expanded(
                             child: Text(
                               r.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 14,
@@ -1650,7 +2629,7 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
                               ),
                             ),
                           Text(
-                            '${r.score} pts',
+                            scoreText,
                             style: const TextStyle(
                               fontWeight: FontWeight.w900,
                               color: VibeColors.warmGold,
@@ -1701,9 +2680,14 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
                                   );
                                 } else {
                                   setState(() {
-                                    _engine!.startRound();
+                                    if (isMatchChampion) {
+                                      _engine!.resetMatch();
+                                    } else {
+                                      _engine!.startRound();
+                                    }
                                     _confettiActive = false;
                                     _selectedTileForChoice = null;
+                                    _hintedTile = null;
                                     _isHandHidden = _privacyCurtainEnabled;
                                     _statusBanner = null;
                                   });
@@ -1713,7 +2697,7 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
                               }
                             : null,
                         child: Text(
-                          isHost ? 'NEXT ROUND' : 'WAITING...',
+                          nextLabel,
                           style: const TextStyle(
                             fontWeight: FontWeight.w900,
                             color: VibeColors.bgDeep,
@@ -1739,202 +2723,617 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     final activeHand = _activeHand;
     final canPlayAny = _canPlayAnyTile;
 
-    return VibeScaffoldBackground(
-      child: Stack(
-        children: [
-          Scaffold(
-            backgroundColor: Colors.transparent,
-            appBar: AppBar(
-              title: Row(
-                children: [
-                  Text(_isOnline ? 'Room ${widget.roomCode}' : 'Dominoes'),
-                  const SizedBox(width: 8),
-                  NeonBadge(
-                    label: _isOnline ? 'PARTY ROOM' : 'OFFLINE',
-                    color: _isOnline
-                        ? VibeColors.acidLime
-                        : VibeColors.hotMagenta,
-                  ),
-                ],
-              ),
-              actions: [
-                if (!_isOnline)
-                  IconButton(
-                    tooltip: 'Toggle pass-phone curtain',
-                    onPressed: () {
-                      setState(() {
-                        _privacyCurtainEnabled = !_privacyCurtainEnabled;
-                        if (!_privacyCurtainEnabled) _isHandHidden = false;
-                      });
-                    },
-                    icon: Icon(
-                      _privacyCurtainEnabled
-                          ? Icons.visibility_off_rounded
-                          : Icons.visibility_rounded,
-                      color: VibeColors.electricCyan,
-                    ),
-                  ),
-              ],
-            ),
-            body: SafeArea(
-              child: AnimatedBuilder(
-                animation: _shakeController,
-                builder: (context, child) {
-                  final t = _shakeController.value;
-                  final offset = (t == 0 || t == 1)
-                      ? 0.0
-                      : math.sin(t * math.pi * 6) * 6.0 * (1.0 - t);
-                  return Transform.translate(
-                    offset: Offset(offset, 0),
-                    child: child,
-                  );
-                },
-                child: Column(
-                  children: [
-                    _buildPlayersStrip(),
-                    if ((!_isOnline &&
-                            (widget.allFivesEnabled || widget.blitzEnabled)) ||
-                        _isCurrentPlayerBot)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (!_isOnline && widget.allFivesEnabled)
-                              const NeonBadge(
-                                label: '🔥 ALL-FIVES',
-                                color: VibeColors.hotMagenta,
-                              ),
-                            if (!_isOnline && widget.blitzEnabled)
-                              NeonBadge(
-                                label: '⚡ ${_blitzRemaining}s',
-                                color: _blitzRemaining <= 5
-                                    ? VibeColors.hotMagenta
-                                    : VibeColors.warmGold,
-                              ),
-                            if (_isCurrentPlayerBot)
-                              NeonBadge(
-                                label:
-                                    '🤖 ${_engine!.currentPlayer.name} thinking...',
-                                color: VibeColors.electricCyan,
-                              ),
-                          ],
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: _buildBoardArea(chain, leftEnd, rightEnd),
-                      ),
-                    ),
-                    if (_selectedTileForChoice != null)
-                      _buildEndChoiceBar(
-                        _selectedTileForChoice!,
-                        leftEnd,
-                        rightEnd,
-                      ),
-                    if (_statusBanner != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+    return ListenableBuilder(
+      listenable: widget.profileService,
+      builder: (context, _) {
+        final tableTheme = widget.profileService.profile.tableTheme;
+        final seated = _buildSeatedPlayers();
+        _SeatedPlayer? seatFor(TableSeat seat) {
+          for (final s in seated) {
+            if (s.seat == seat) return s;
+          }
+          return null;
+        }
+
+        final bottomPlayer = seatFor(TableSeat.bottom);
+        final topPlayer = seatFor(TableSeat.top);
+        final leftPlayer = seatFor(TableSeat.left);
+        final rightPlayer = seatFor(TableSeat.right);
+
+        return VibeScaffoldBackground(
+          child: Stack(
+            children: [
+              Scaffold(
+                backgroundColor: Colors.transparent,
+                appBar: AppBar(
+                  titleSpacing: 8,
+                  title: Row(
+                    children: [
+                      Flexible(
                         child: Text(
-                          _statusBanner!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: VibeColors.warmGold,
-                          ),
+                          _isOnline ? 'Room ${widget.roomCode}' : 'Dominoes',
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                    const SizedBox(height: 6),
-                    _buildTauntsBar(),
-                    const SizedBox(height: 6),
-                    _buildHandDock(activeHand, canPlayAny),
+                      const SizedBox(width: 6),
+                      NeonBadge(
+                        label: _isOnline ? 'LIVE' : 'OFFLINE',
+                        color: _isOnline
+                            ? VibeColors.acidLime
+                            : VibeColors.hotMagenta,
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    IconButton(
+                      tooltip: 'Switch tabletop felt',
+                      onPressed: _cycleTableTheme,
+                      icon: Icon(
+                        Icons.palette_outlined,
+                        color: tableTheme.rimColor,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Suit & pip tracker',
+                      onPressed: _showSuitTrackerSheet,
+                      icon: const Icon(
+                        Icons.analytics_outlined,
+                        color: VibeColors.warmGold,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Toggle animation speed',
+                      onPressed: _toggleAnimSpeed,
+                      icon: Icon(
+                        Icons.speed_rounded,
+                        color: _animSpeed == DominoAnimationSpeed.fast
+                            ? VibeColors.acidLime
+                            : VibeColors.textMuted,
+                      ),
+                    ),
+                    if (!_isOnline)
+                      IconButton(
+                        tooltip: 'Toggle pass-phone curtain',
+                        onPressed: () {
+                          setState(() {
+                            _privacyCurtainEnabled = !_privacyCurtainEnabled;
+                            if (!_privacyCurtainEnabled) _isHandHidden = false;
+                          });
+                        },
+                        icon: Icon(
+                          _privacyCurtainEnabled
+                              ? Icons.visibility_off_rounded
+                              : Icons.visibility_rounded,
+                          color: VibeColors.electricCyan,
+                        ),
+                      ),
                   ],
                 ),
-              ),
-            ),
-          ),
-          if (_activeTaunt != null)
-            Positioned(
-              left: 24,
-              right: 24,
-              bottom: 220,
-              child: IgnorePointer(
-                child: Center(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    child: Container(
-                      key: ValueKey(_activeTaunt),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: VibeColors.surfaceCard,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: VibeColors.warmGold,
-                          width: 3,
+                body: SafeArea(
+                  child: AnimatedBuilder(
+                    animation: _shakeController,
+                    builder: (context, child) {
+                      final t = _shakeController.value;
+                      final offset = (t == 0 || t == 1)
+                          ? 0.0
+                          : math.sin(t * math.pi * 6) * 6.0 * (1.0 - t);
+                      return Transform.translate(
+                        offset: Offset(offset, 0),
+                        child: child,
+                      );
+                    },
+                    child: Stack(
+                      key: _arenaStackKey,
+                      children: [
+                        Column(
+                          children: [
+                            if ((!_isOnline &&
+                                    (widget.allFivesEnabled ||
+                                        widget.blitzEnabled ||
+                                        widget.targetScore != null ||
+                                        _engine!.isTeamMatch)) ||
+                                _isCurrentPlayerBot)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  10,
+                                  2,
+                                  10,
+                                  4,
+                                ),
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (!_isOnline && widget.allFivesEnabled)
+                                      const NeonBadge(
+                                        label: '🔥 ALL-FIVES',
+                                        color: VibeColors.hotMagenta,
+                                      ),
+                                    if (!_isOnline && _engine!.isTeamMatch)
+                                      NeonBadge(
+                                        label:
+                                            '2v2 C:${_engine!.teamScores[0]} M:${_engine!.teamScores[1]}',
+                                        color: VibeColors.electricCyan,
+                                      ),
+                                    if (!_isOnline &&
+                                        widget.targetScore != null)
+                                      NeonBadge(
+                                        label: 'GOAL ${widget.targetScore}',
+                                        color: VibeColors.acidLime,
+                                      ),
+                                    if (!_isOnline && widget.blitzEnabled)
+                                      NeonBadge(
+                                        label: '⚡ ${_blitzRemaining}s',
+                                        color: _blitzRemaining <= 5
+                                            ? VibeColors.hotMagenta
+                                            : VibeColors.warmGold,
+                                      ),
+                                    if (_isCurrentPlayerBot)
+                                      NeonBadge(
+                                        label:
+                                            '🤖 ${_engine!.currentPlayer.name} aiming...',
+                                        color: VibeColors.comingSoonViolet,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            if (topPlayer != null) _buildTopSeatBar(topPlayer),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (leftPlayer != null)
+                                      _buildSideSeatRail(
+                                        leftPlayer,
+                                        TableSeat.left,
+                                      ),
+                                    Expanded(
+                                      child: _buildBoardArea(
+                                        chain,
+                                        leftEnd,
+                                        rightEnd,
+                                        tableTheme,
+                                      ),
+                                    ),
+                                    if (rightPlayer != null)
+                                      _buildSideSeatRail(
+                                        rightPlayer,
+                                        TableSeat.right,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (_selectedTileForChoice != null)
+                              _buildEndChoiceBar(
+                                _selectedTileForChoice!,
+                                leftEnd,
+                                rightEnd,
+                              ),
+                            if (_statusBanner != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  4,
+                                  12,
+                                  0,
+                                ),
+                                child: Text(
+                                  _statusBanner!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: VibeColors.warmGold,
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(height: 5),
+                            _buildTauntsBar(),
+                            const SizedBox(height: 5),
+                            _buildHandDock(
+                              activeHand,
+                              canPlayAny,
+                              bottomPlayer,
+                            ),
+                          ],
                         ),
-                        boxShadow: [
-                          const BoxShadow(
-                            color: VibeColors.borderDark,
-                            offset: Offset(0, 5),
-                            blurRadius: 0,
+                        if (_activeFlight != null)
+                          _buildFlyingDominoOverlay(_activeFlight!),
+                        if (_activeRipple != null)
+                          _buildImpactRippleOverlay(_activeRipple!),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (_activeTaunt != null)
+                Positioned(
+                  left: 24,
+                  right: 24,
+                  bottom: 210,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        child: Container(
+                          key: ValueKey(_activeTaunt),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 10,
                           ),
-                          BoxShadow(
-                            color: VibeColors.warmGold.withValues(alpha: 0.45),
-                            blurRadius: 18,
+                          decoration: BoxDecoration(
+                            color: VibeColors.surfaceCard,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                              color: VibeColors.warmGold,
+                              width: 3,
+                            ),
+                            boxShadow: [
+                              const BoxShadow(
+                                color: VibeColors.borderDark,
+                                offset: Offset(0, 5),
+                                blurRadius: 0,
+                              ),
+                              BoxShadow(
+                                color: VibeColors.warmGold.withValues(
+                                  alpha: 0.45,
+                                ),
+                                blurRadius: 18,
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      child: Text(
-                        _activeTaunt!,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.6,
-                          color: VibeColors.textPrimary,
+                          child: Text(
+                            _activeTaunt!,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.6,
+                              color: VibeColors.textPrimary,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
+              if (!_isOnline && _isHandHidden && !_isRoundOver)
+                _buildPrivacyCurtain(),
+              NeonConfettiOverlay(
+                isPlaying: _confettiActive,
+                triggerKey: _confettiKey,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildFlyingDominoOverlay(_FlightData flight) {
+    final skin = widget.profileService.profile.tileSkin;
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _flightController,
+          builder: (context, _) {
+            final t = Curves.easeInOutCubic.transform(_flightController.value);
+            final control =
+                Offset.lerp(flight.start, flight.end, 0.5)! +
+                const Offset(0, -36);
+            final inv = 1.0 - t;
+            final pos = Offset(
+              inv * inv * flight.start.dx +
+                  2 * inv * t * control.dx +
+                  t * t * flight.end.dx,
+              inv * inv * flight.start.dy +
+                  2 * inv * t * control.dy +
+                  t * t * flight.end.dy,
+            );
+            final scale = t < 0.45
+                ? (0.88 + (0.28 * (t / 0.45)))
+                : (1.16 - (0.22 * ((t - 0.45) / 0.55)));
+            final startAngle = switch (flight.sourceSeat) {
+              TableSeat.left => flight.landsVertical ? -math.pi / 2 : 0.0,
+              TableSeat.right => flight.landsVertical ? math.pi / 2 : 0.0,
+              _ => flight.landsVertical ? 0.0 : math.pi / 2,
+            };
+            final angle = flight.isBoneyardBack ? 0.0 : startAngle * (1.0 - t);
+            final width = flight.isBoneyardBack
+                ? 22.0
+                : (flight.landsVertical ? 56.0 : 96.0);
+            final height = flight.isBoneyardBack
+                ? 34.0
+                : (flight.landsVertical ? 98.0 : 52.0);
+
+            return Stack(
+              children: [
+                Positioned(
+                  left: pos.dx - (width / 2),
+                  top: pos.dy - (height / 2),
+                  child: Transform.rotate(
+                    angle: angle,
+                    child: Transform.scale(
+                      scale: scale,
+                      child: flight.isBoneyardBack
+                          ? const _MiniDominoBackTile(
+                              key: ValueKey('flying_boneyard_tile'),
+                              horizontal: false,
+                              width: 22,
+                              height: 34,
+                            )
+                          : _DominoTileWidget(
+                              key: const ValueKey('flying_domino_tile'),
+                              left: flight.displayLeft,
+                              right: flight.displayRight,
+                              horizontal: !flight.landsVertical,
+                              scale: flight.landsVertical ? 0.84 : 0.92,
+                              highlightColor: flight.accentColor,
+                              skin: skin,
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildImpactRippleOverlay(_RippleData ripple) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _rippleController,
+          builder: (context, _) {
+            final t = Curves.easeOutCubic.transform(_rippleController.value);
+            final radius = 24.0 + (54.0 * t);
+            final alpha = (1.0 - t).clamp(0.0, 1.0) * 0.75;
+            return Stack(
+              children: [
+                Positioned(
+                  left: ripple.center.dx - radius,
+                  top: ripple.center.dy - radius,
+                  child: Container(
+                    width: radius * 2,
+                    height: radius * 2,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: ripple.color.withValues(alpha: alpha),
+                        width: 3.5 * (1.0 - t * 0.5),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Color _teamColor(int? teamIndex) {
+    if (teamIndex == 0) return VibeColors.electricCyan;
+    if (teamIndex == 1) return VibeColors.hotMagenta;
+    return VibeColors.surfaceLight;
+  }
+
+  Widget _buildTopSeatBar(_SeatedPlayer player) {
+    final borderColor = player.isActive
+        ? VibeColors.electricCyan
+        : (player.teamIndex != null
+              ? _teamColor(player.teamIndex).withValues(alpha: 0.7)
+              : VibeColors.surfaceLight);
+    final visibleBacks = player.handCount.clamp(0, 7);
+
+    return Container(
+      key: const ValueKey('table_seat_top'),
+      height: 54,
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: VibeColors.surfaceCard,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor, width: player.isActive ? 3 : 2),
+        boxShadow: [
+          const BoxShadow(
+            color: VibeColors.borderDark,
+            offset: Offset(0, 3),
+            blurRadius: 0,
+          ),
+          if (player.isActive)
+            BoxShadow(
+              color: VibeColors.electricCyan.withValues(alpha: 0.42),
+              blurRadius: 12,
+            ),
+        ],
+      ),
+      child: Row(
+        children: [
+          KeyedSubtree(
+            key: _seatAnchorKeys[TableSeat.top],
+            child: NeonAvatarBadge(
+              avatar: PresetAvatars.byId(player.avatarId),
+              size: 34,
+              isActiveTurn: player.isActive,
+              showTurnTag: true,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  player.isBot ? '🤖 ${player.name}' : player.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    height: 1.1,
+                  ),
+                ),
+                Text(
+                  '${player.score} pts • ${player.handCount} left',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: VibeColors.warmGold,
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Wrap(
+              spacing: 2,
+              children: List.generate(
+                visibleBacks,
+                (_) => const _MiniDominoBackTile(
+                  horizontal: false,
+                  width: 10,
+                  height: 18,
+                ),
               ),
             ),
-          if (!_isOnline && _isHandHidden && !_isRoundOver)
-            _buildPrivacyCurtain(),
-          NeonConfettiOverlay(
-            isPlaying: _confettiActive,
-            triggerKey: _confettiKey,
           ),
         ],
       ),
     );
   }
 
+  Widget _buildSideSeatRail(_SeatedPlayer player, TableSeat seat) {
+    final borderColor = player.isActive
+        ? VibeColors.electricCyan
+        : (player.teamIndex != null
+              ? _teamColor(player.teamIndex).withValues(alpha: 0.7)
+              : VibeColors.surfaceLight);
+    final visibleBacks = player.handCount.clamp(0, 4);
+
+    return Container(
+      key: ValueKey('table_seat_${seat.name}'),
+      width: 58,
+      margin: EdgeInsets.only(
+        right: seat == TableSeat.left ? 6 : 0,
+        left: seat == TableSeat.right ? 6 : 0,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      decoration: BoxDecoration(
+        color: VibeColors.surfaceCard,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor, width: player.isActive ? 3 : 2),
+        boxShadow: [
+          const BoxShadow(
+            color: VibeColors.borderDark,
+            offset: Offset(0, 3),
+            blurRadius: 0,
+          ),
+          if (player.isActive)
+            BoxShadow(
+              color: VibeColors.electricCyan.withValues(alpha: 0.4),
+              blurRadius: 12,
+            ),
+        ],
+      ),
+      child: Center(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              KeyedSubtree(
+                key: _seatAnchorKeys[seat],
+                child: NeonAvatarBadge(
+                  avatar: PresetAvatars.byId(player.avatarId),
+                  size: 32,
+                  isActiveTurn: player.isActive,
+                  showTurnTag: true,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                player.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${player.score}p',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w900,
+                  color: VibeColors.warmGold,
+                ),
+              ),
+              Text(
+                '${player.handCount}t',
+                style: const TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                  color: VibeColors.textMuted,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ...List.generate(
+                visibleBacks,
+                (_) => const Padding(
+                  padding: EdgeInsets.only(bottom: 3),
+                  child: _MiniDominoBackTile(
+                    horizontal: true,
+                    width: 24,
+                    height: 10,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildTauntsBar() {
     return SizedBox(
-      height: 32,
+      height: 30,
       child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         scrollDirection: Axis.horizontal,
         itemCount: _taunts.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
         itemBuilder: (context, index) {
           final taunt = _taunts[index];
           return GestureDetector(
             onTap: () => _showTaunt(taunt),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: VibeColors.surfaceCard,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                   color: VibeColors.hotMagenta.withValues(alpha: 0.7),
                   width: 2,
@@ -1951,7 +3350,7 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
               child: Text(
                 taunt,
                 style: const TextStyle(
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: FontWeight.w900,
                   color: VibeColors.textPrimary,
                 ),
@@ -1963,165 +3362,61 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     );
   }
 
-  Widget _buildPlayersStrip() {
-    final entries = _isOnline
-        ? (widget.partyRoom?.orderedPlayers ?? const [])
-              .map(
-                (p) => (
-                  name: p.name,
-                  avatarId: p.avatar,
-                  handCount: p.handCount,
-                  score: p.score,
-                  isActive: p.uid == widget.partyRoom?.currentTurn,
-                ),
-              )
-              .toList()
-        : List.generate(_engine!.players.length, (i) {
-            final p = _engine!.players[i];
-            return (
-              name: p.name,
-              avatarId: p.avatarId,
-              handCount: p.hand.length,
-              score: p.score,
-              isActive: i == _engine!.currentPlayerIndex,
-            );
-          });
-
-    return SizedBox(
-      height: 94,
-      child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-        scrollDirection: Axis.horizontal,
-        itemCount: entries.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 10),
-        itemBuilder: (context, index) {
-          final entry = entries[index];
-          return Container(
-            width: 162,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: VibeColors.surfaceCard,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: entry.isActive
-                    ? VibeColors.electricCyan
-                    : VibeColors.surfaceLight,
-                width: entry.isActive ? 3.0 : 2.5,
-              ),
-              boxShadow: [
-                const BoxShadow(
-                  color: VibeColors.borderDark,
-                  offset: Offset(0, 4),
-                  blurRadius: 0,
-                ),
-                if (entry.isActive)
-                  BoxShadow(
-                    color: VibeColors.electricCyan.withValues(alpha: 0.42),
-                    blurRadius: 14,
-                  ),
-              ],
-            ),
-            child: Row(
-              children: [
-                NeonAvatarBadge(
-                  avatar: PresetAvatars.byId(entry.avatarId),
-                  size: 40,
-                  isActiveTurn: entry.isActive,
-                  showTurnTag: true,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        entry.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          height: 1.15,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${entry.handCount} tiles',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          height: 1.15,
-                          fontWeight: FontWeight.w700,
-                          color: VibeColors.textMuted,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${entry.score} pts',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          height: 1.15,
-                          fontWeight: FontWeight.w900,
-                          color: VibeColors.warmGold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   Widget _buildBoardArea(
     List<PlacedDomino> chain,
     int? leftEnd,
     int? rightEnd,
+    DominoTableTheme tableTheme,
   ) {
     return Container(
+      key: _boardBoxKey,
       width: double.infinity,
       decoration: BoxDecoration(
-        color: VibeColors.bgDeep.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(24),
+        gradient: RadialGradient(
+          radius: 1.0,
+          colors: [tableTheme.feltEnd, tableTheme.feltStart],
+        ),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: VibeColors.electricCyan.withValues(alpha: 0.55),
+          color: tableTheme.rimColor.withValues(alpha: 0.8),
           width: VibeTheme.cartoonBorderWidth,
         ),
-        boxShadow: const [
-          BoxShadow(
+        boxShadow: [
+          const BoxShadow(
             color: VibeColors.borderDark,
             offset: Offset(0, 5),
             blurRadius: 0,
+          ),
+          BoxShadow(
+            color: tableTheme.rimColor.withValues(alpha: 0.16),
+            blurRadius: 16,
           ),
         ],
       ),
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
             child: Row(
               children: [
-                Text(
-                  chain.isEmpty
-                      ? 'PLAY FIRST TILE'
-                      : 'LEFT: $leftEnd   •   RIGHT: $rightEnd',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.7,
-                    color: VibeColors.electricCyan,
+                Expanded(
+                  child: Text(
+                    chain.isEmpty
+                        ? 'PLAY FIRST TILE'
+                        : 'L:$leftEnd • R:$rightEnd',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.5,
+                      color: tableTheme.rimColor,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 6),
                 NeonBadge(
+                  key: _boneyardBadgeKey,
                   label: 'BONEYARD: $_boneyardCount',
                   color: VibeColors.warmGold,
                 ),
@@ -2136,28 +3431,33 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
                       controller: _chainScrollController,
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
+                        horizontal: 10,
+                        vertical: 10,
                       ),
                       child: Row(
                         children: [
                           _buildChainEndDropZone(ChainEndSide.left, leftEnd!),
-                          const SizedBox(width: 8),
-                          ...chain.map(
-                            (placed) => Padding(
+                          const SizedBox(width: 6),
+                          ...List.generate(chain.length, (idx) {
+                            if (_hiddenOnlineChainIndex == idx) {
+                              return const SizedBox(width: 48);
+                            }
+                            final placed = chain[idx];
+                            final isDouble = placed.tile.isDouble;
+                            return Padding(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 3,
+                                horizontal: 2.5,
                               ),
                               child: _DominoTileWidget(
                                 left: placed.displayLeft,
                                 right: placed.displayRight,
-                                horizontal: true,
-                                scale: 0.92,
+                                horizontal: !isDouble,
+                                scale: isDouble ? 0.76 : 0.88,
                                 skin: widget.profileService.profile.tileSkin,
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
+                            );
+                          }),
+                          const SizedBox(width: 6),
                           _buildChainEndDropZone(ChainEndSide.right, rightEnd!),
                         ],
                       ),
@@ -2166,13 +3466,13 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
           ),
           if (chain.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
               child: Row(
                 children: [
                   Expanded(
                     child: _buildCompactDropTarget(ChainEndSide.left, leftEnd!),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: _buildCompactDropTarget(
                       ChainEndSide.right,
@@ -2188,48 +3488,64 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
   }
 
   Widget _buildEmptyBoardDropTarget() {
+    final targeted = _activeFlight != null && !_activeFlight!.isBoneyardBack;
     return Center(
       child: DragTarget<DominoTile>(
-        onWillAcceptWithDetails: (details) => _isMyTurn && !_isRoundOver,
-        onAcceptWithDetails: (details) =>
-            _attemptPlaceTile(details.data, ChainEndSide.right),
+        onWillAcceptWithDetails: (details) =>
+            _isMyTurn && !_isRoundOver && !_isAnimatingMove,
+        onAcceptWithDetails: (details) => _attemptPlaceTile(
+          details.data,
+          ChainEndSide.right,
+          fromDragDrop: true,
+        ),
         builder: (context, candidateData, _) {
-          final isHovering = candidateData.isNotEmpty;
-          return AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            width: 190,
-            height: 92,
-            decoration: BoxDecoration(
-              color: isHovering
-                  ? VibeColors.electricCyan.withValues(alpha: 0.22)
-                  : VibeColors.surfaceCard,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
+          final isHovering = candidateData.isNotEmpty || targeted;
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 176, maxHeight: 86),
+            child: AnimatedContainer(
+              key: _emptyDropKey,
+              duration: const Duration(milliseconds: 160),
+              width: double.infinity,
+              height: double.infinity,
+              margin: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
                 color: isHovering
-                    ? VibeColors.acidLime
-                    : VibeColors.electricCyan,
-                width: 3,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color:
-                      (isHovering
-                              ? VibeColors.acidLime
-                              : VibeColors.electricCyan)
-                          .withValues(alpha: 0.35),
-                  blurRadius: 16,
+                    ? VibeColors.electricCyan.withValues(alpha: 0.22)
+                    : VibeColors.surfaceCard,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: isHovering
+                      ? VibeColors.acidLime
+                      : VibeColors.electricCyan,
+                  width: 3,
                 ),
-              ],
-            ),
-            alignment: Alignment.center,
-            child: const Text(
-              'DROP OR TAP\nFIRST TILE',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.8,
-                color: VibeColors.electricCyan,
+                boxShadow: [
+                  BoxShadow(
+                    color:
+                        (isHovering
+                                ? VibeColors.acidLime
+                                : VibeColors.electricCyan)
+                            .withValues(alpha: 0.35),
+                    blurRadius: 16,
+                  ),
+                ],
+              ),
+              alignment: Alignment.center,
+              child: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Text(
+                    'DROP OR TAP\nFIRST TILE',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.8,
+                      color: VibeColors.electricCyan,
+                    ),
+                  ),
+                ),
               ),
             ),
           );
@@ -2240,18 +3556,25 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
 
   Widget _buildChainEndDropZone(ChainEndSide side, int endValue) {
     final label = side == ChainEndSide.left ? 'L' : 'R';
+    final isTargeted = _activeFlight?.targetSide == side;
     return DragTarget<DominoTile>(
+      key: side == ChainEndSide.left ? _leftDropKey : _rightDropKey,
       onWillAcceptWithDetails: (details) =>
-          _isMyTurn && !_isRoundOver && details.data.matches(endValue),
-      onAcceptWithDetails: (details) => _attemptPlaceTile(details.data, side),
+          _isMyTurn &&
+          !_isRoundOver &&
+          !_isAnimatingMove &&
+          details.data.matches(endValue),
+      onAcceptWithDetails: (details) =>
+          _attemptPlaceTile(details.data, side, fromDragDrop: true),
       builder: (context, candidateData, _) {
-        final hovering = candidateData.isNotEmpty;
-        return Container(
-          width: 48,
-          height: 54,
+        final hovering = candidateData.isNotEmpty || isTargeted;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          width: 44,
+          height: 50,
           decoration: BoxDecoration(
             color: hovering
-                ? VibeColors.acidLime.withValues(alpha: 0.25)
+                ? VibeColors.acidLime.withValues(alpha: 0.28)
                 : VibeColors.electricCyan.withValues(alpha: 0.14),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
@@ -2262,8 +3585,8 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
               BoxShadow(
                 color:
                     (hovering ? VibeColors.acidLime : VibeColors.electricCyan)
-                        .withValues(alpha: 0.35),
-                blurRadius: 10,
+                        .withValues(alpha: 0.42),
+                blurRadius: hovering ? 16 : 10,
               ),
             ],
           ),
@@ -2271,7 +3594,7 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
           child: Text(
             '$label:$endValue',
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: FontWeight.w900,
               color: hovering ? VibeColors.acidLime : VibeColors.electricCyan,
             ),
@@ -2283,32 +3606,41 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
 
   Widget _buildCompactDropTarget(ChainEndSide side, int endValue) {
     final isLeft = side == ChainEndSide.left;
+    final isTargeted = _activeFlight?.targetSide == side;
     return DragTarget<DominoTile>(
       onWillAcceptWithDetails: (details) =>
-          _isMyTurn && !_isRoundOver && details.data.matches(endValue),
-      onAcceptWithDetails: (details) => _attemptPlaceTile(details.data, side),
+          _isMyTurn &&
+          !_isRoundOver &&
+          !_isAnimatingMove &&
+          details.data.matches(endValue),
+      onAcceptWithDetails: (details) =>
+          _attemptPlaceTile(details.data, side, fromDragDrop: true),
       builder: (context, candidateData, _) {
-        final hovering = candidateData.isNotEmpty;
+        final hovering = candidateData.isNotEmpty || isTargeted;
         return Container(
-          height: 36,
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
             color: hovering
                 ? VibeColors.acidLime.withValues(alpha: 0.26)
                 : VibeColors.surfaceCard,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: hovering ? VibeColors.acidLime : VibeColors.electricCyan,
               width: 2.5,
             ),
           ),
           alignment: Alignment.center,
-          child: Text(
-            isLeft ? '◀ DROP LEFT ($endValue)' : 'DROP RIGHT ($endValue) ▶',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.5,
-              color: hovering ? VibeColors.acidLime : VibeColors.electricCyan,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              isLeft ? '◀ LEFT ($endValue)' : 'RIGHT ($endValue) ▶',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.4,
+                color: hovering ? VibeColors.acidLime : VibeColors.electricCyan,
+              ),
             ),
           ),
         );
@@ -2318,36 +3650,38 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
 
   Widget _buildEndChoiceBar(DominoTile tile, int? leftEnd, int? rightEnd) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
       child: Row(
         children: [
           Expanded(
             child: BouncyCartoonButton(
-              height: 40,
+              height: 38,
               padding: EdgeInsets.zero,
               backgroundColor: VibeColors.electricCyan,
+              enabled: !_isAnimatingMove,
               onPressed: () => _attemptPlaceTile(tile, ChainEndSide.left),
               child: Text(
                 'SNAP LEFT (${leftEnd ?? '-'})',
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w900,
                   color: VibeColors.bgDeep,
                 ),
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           Expanded(
             child: BouncyCartoonButton(
-              height: 40,
+              height: 38,
               padding: EdgeInsets.zero,
               backgroundColor: VibeColors.acidLime,
+              enabled: !_isAnimatingMove,
               onPressed: () => _attemptPlaceTile(tile, ChainEndSide.right),
               child: Text(
                 'SNAP RIGHT (${rightEnd ?? '-'})',
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w900,
                   color: VibeColors.bgDeep,
                 ),
@@ -2359,21 +3693,27 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
     );
   }
 
-  Widget _buildHandDock(List<DominoTile> hand, bool canPlayAny) {
+  Widget _buildHandDock(
+    List<DominoTile> hand,
+    bool canPlayAny,
+    _SeatedPlayer? bottomPlayer,
+  ) {
     final showDraw =
         _isMyTurn && !_isRoundOver && !canPlayAny && _boneyardCount > 0;
     final showPass =
         _isMyTurn && !_isRoundOver && !canPlayAny && _boneyardCount == 0;
+    final showHint = !_isOnline && _isMyTurn && !_isRoundOver && canPlayAny;
     final activeLabel = _isOnline
         ? (_isMyTurn ? 'YOUR TURN' : 'OPPONENT TURN')
-        : "${_engine!.currentPlayer.name.toUpperCase()}'S HAND";
+        : "${_engine!.currentPlayer.name.toUpperCase()} (${bottomPlayer?.score ?? 0} pts)";
 
     return Container(
+      key: const ValueKey('table_seat_bottom'),
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       decoration: const BoxDecoration(
         color: VibeColors.surfaceCard,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
         border: Border(
           top: BorderSide(
             color: VibeColors.electricCyan,
@@ -2386,101 +3726,163 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
         children: [
           Row(
             children: [
-              Text(
-                activeLabel,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.7,
-                  color: VibeColors.electricCyan,
+              KeyedSubtree(
+                key: _seatAnchorKeys[TableSeat.bottom],
+                child: NeonAvatarBadge(
+                  avatar: PresetAvatars.byId(
+                    bottomPlayer?.avatarId ??
+                        widget.profileService.profile.avatarId,
+                  ),
+                  size: 30,
+                  isActiveTurn: _isMyTurn,
                 ),
               ),
-              const Spacer(),
-              if (showDraw)
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  activeLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                    color: VibeColors.electricCyan,
+                  ),
+                ),
+              ),
+              if (showHint) ...[
+                const SizedBox(width: 6),
                 SizedBox(
-                  height: 36,
+                  height: 30,
                   child: BouncyCartoonButton(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    borderRadius: 10,
+                    borderWidth: 2,
+                    backgroundColor: VibeColors.surfaceLight,
+                    borderColor: VibeColors.warmGold,
+                    enabled: !_isAnimatingMove,
+                    onPressed: _showHint,
+                    child: const Text(
+                      '💡 HINT',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: VibeColors.warmGold,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              if (showDraw) ...[
+                const SizedBox(width: 6),
+                SizedBox(
+                  height: 32,
+                  child: BouncyCartoonButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     backgroundColor: VibeColors.warmGold,
+                    enabled: !_isAnimatingMove,
                     onPressed: _handleDrawTile,
                     child: Text(
-                      'DRAW TILE ($_boneyardCount)',
+                      'DRAW ($_boneyardCount)',
                       style: const TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 11,
                         fontWeight: FontWeight.w900,
                         color: VibeColors.bgDeep,
                       ),
                     ),
                   ),
                 ),
-              if (showPass)
+              ],
+              if (showPass) ...[
+                const SizedBox(width: 6),
                 SizedBox(
-                  height: 36,
+                  height: 32,
                   child: BouncyCartoonButton(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     backgroundColor: VibeColors.hotMagenta,
+                    enabled: !_isAnimatingMove,
                     onPressed: _handlePassTurn,
                     child: const Text(
-                      'PASS TURN',
+                      'PASS',
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 11,
                         fontWeight: FontWeight.w900,
                         color: VibeColors.textPrimary,
                       ),
                     ),
                   ),
                 ),
+              ],
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           SizedBox(
-            height: 106,
+            height: 104,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: hand.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
                 final tile = hand[index];
                 final isPlayable = _legalSidesFor(tile).isNotEmpty;
                 final isSelected = _selectedTileForChoice == tile;
+                final isHinted = _hintedTile == tile;
+                final isGhostFlying = _flyingHandTile == tile;
 
-                final tileWidget = GestureDetector(
-                  onTap: _isMyTurn && !_isRoundOver
-                      ? () => _handleTileTap(tile)
-                      : null,
-                  child: _DominoTileWidget(
-                    left: tile.left,
-                    right: tile.right,
-                    horizontal: false,
-                    highlightColor: isSelected
-                        ? VibeColors.warmGold
-                        : (isPlayable ? VibeColors.acidLime : null),
-                    dimmed: _isMyTurn && !isPlayable,
-                    skin: widget.profileService.profile.tileSkin,
-                  ),
-                );
-
-                if (!_isMyTurn || !isPlayable || _isRoundOver) {
-                  return tileWidget;
-                }
-
-                return Draggable<DominoTile>(
-                  data: tile,
-                  feedback: Material(
-                    color: Colors.transparent,
-                    child: Transform.scale(
-                      scale: 1.1,
-                      child: _DominoTileWidget(
-                        left: tile.left,
-                        right: tile.right,
-                        horizontal: false,
-                        highlightColor: VibeColors.electricCyan,
-                        skin: widget.profileService.profile.tileSkin,
+                return Builder(
+                  builder: (tileCtx) {
+                    final tileWidget = Opacity(
+                      opacity: isGhostFlying ? 0.15 : 1.0,
+                      child: GestureDetector(
+                        onTap: _isMyTurn && !_isRoundOver && !_isAnimatingMove
+                            ? () => _handleTileTap(
+                                tile,
+                                sourceTileContext: tileCtx,
+                              )
+                            : null,
+                        child: _DominoTileWidget(
+                          left: tile.left,
+                          right: tile.right,
+                          horizontal: false,
+                          highlightColor: isSelected || isHinted
+                              ? VibeColors.warmGold
+                              : (isPlayable ? VibeColors.acidLime : null),
+                          dimmed: _isMyTurn && !isPlayable,
+                          skin: widget.profileService.profile.tileSkin,
+                        ),
                       ),
-                    ),
-                  ),
-                  childWhenDragging: Opacity(opacity: 0.35, child: tileWidget),
-                  child: tileWidget,
+                    );
+
+                    if (!_isMyTurn ||
+                        !isPlayable ||
+                        _isRoundOver ||
+                        _isAnimatingMove) {
+                      return tileWidget;
+                    }
+
+                    return Draggable<DominoTile>(
+                      data: tile,
+                      feedback: Material(
+                        color: Colors.transparent,
+                        child: Transform.scale(
+                          scale: 1.08,
+                          child: _DominoTileWidget(
+                            left: tile.left,
+                            right: tile.right,
+                            horizontal: false,
+                            highlightColor: VibeColors.electricCyan,
+                            skin: widget.profileService.profile.tileSkin,
+                          ),
+                        ),
+                      ),
+                      childWhenDragging: Opacity(
+                        opacity: 0.35,
+                        child: tileWidget,
+                      ),
+                      child: tileWidget,
+                    );
+                  },
                 );
               },
             ),
@@ -2544,10 +3946,47 @@ class _DominoesBoardScreenState extends State<DominoesBoardScreen>
   }
 }
 
+/// Face-down miniature domino tile used on opponent seat racks and boneyard draws.
+class _MiniDominoBackTile extends StatelessWidget {
+  const _MiniDominoBackTile({
+    super.key,
+    required this.horizontal,
+    required this.width,
+    required this.height,
+  });
+
+  final bool horizontal;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: VibeColors.surfaceLight,
+        borderRadius: BorderRadius.circular(3.5),
+        border: Border.all(
+          color: VibeColors.electricCyan.withValues(alpha: 0.7),
+          width: 1.4,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Container(
+        width: horizontal ? 1.4 : width * 0.6,
+        height: horizontal ? height * 0.6 : 1.4,
+        color: VibeColors.electricCyan.withValues(alpha: 0.55),
+      ),
+    );
+  }
+}
+
 /// 2D neon-cartoon Domino tile painter supporting vertical (hand) and horizontal
 /// (chain) orientations with glowing borders for legal plays.
 class _DominoTileWidget extends StatelessWidget {
   const _DominoTileWidget({
+    super.key,
     required this.left,
     required this.right,
     required this.horizontal,

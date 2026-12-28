@@ -246,5 +246,192 @@ void main() {
       expect(chosen!.tile, const DominoTile(2, 4));
       expect(chosen.side, ChainEndSide.left);
     });
+
+    test(
+      'maps 2, 3, and 4 players to expected tabletop sides (1 per side for 4)',
+      () {
+        expect(seatsForPlayerCount(2), const [TableSeat.bottom, TableSeat.top]);
+        expect(seatsForPlayerCount(3), const [
+          TableSeat.bottom,
+          TableSeat.left,
+          TableSeat.right,
+        ]);
+        expect(seatsForPlayerCount(4), const [
+          TableSeat.bottom,
+          TableSeat.left,
+          TableSeat.top,
+          TableSeat.right,
+        ]);
+      },
+    );
+
+    test(
+      'orientTileForChain and previewOrientedTile match placeTile output',
+      () {
+        final players = makePlayers(2);
+        final engine = DominoesEngine(
+          players: players,
+          random: math.Random(21),
+        );
+        engine.currentPlayerIndex = 0;
+        engine.boneyard.clear();
+        players[0].hand
+          ..clear()
+          ..addAll([const DominoTile(2, 5), const DominoTile(0, 1)]);
+        players[1].hand
+          ..clear()
+          ..addAll([const DominoTile(5, 6), const DominoTile(1, 3)]);
+
+        expect(
+          engine.placeTile(0, const DominoTile(2, 5), ChainEndSide.right),
+          isTrue,
+        );
+
+        final preview = engine.previewOrientedTile(
+          const DominoTile(5, 6),
+          ChainEndSide.right,
+        );
+        expect(preview, (displayLeft: 5, displayRight: 6));
+        expect(
+          engine.placeTile(1, const DominoTile(5, 6), ChainEndSide.right),
+          isTrue,
+        );
+        expect(engine.boardChain.last.displayLeft, preview.displayLeft);
+        expect(engine.boardChain.last.displayRight, preview.displayRight);
+
+        final leftPreview = DominoesEngine.orientTileForChain(
+          tile: const DominoTile(2, 4),
+          side: ChainEndSide.left,
+          chainIsEmpty: false,
+          leftEnd: 2,
+          rightEnd: 6,
+        );
+        expect(leftPreview, (displayLeft: 4, displayRight: 2));
+      },
+    );
+
+    test(
+      'supports 4-player 2v2 Team Partners scoring only opponent team pips',
+      () {
+        final players = makePlayers(4);
+        final engine = DominoesEngine(
+          players: players,
+          random: math.Random(30),
+          teamModeEnabled: true,
+          allFivesEnabled: true,
+        );
+        expect(engine.isTeamMatch, isTrue);
+        engine.currentPlayerIndex = 0;
+        engine.boneyard.clear();
+
+        players[0].hand
+          ..clear()
+          ..add(
+            const DominoTile(5, 5),
+          ); // Empties hand -> +10 All-Fives + opponent team pips!
+        players[1].hand
+          ..clear()
+          ..add(const DominoTile(3, 4)); // Team 1: 7 pips
+        players[2].hand
+          ..clear()
+          ..add(
+            const DominoTile(6, 6),
+          ); // Team 0 partner: 12 pips (must NOT count!)
+        players[3].hand
+          ..clear()
+          ..add(const DominoTile(1, 2)); // Team 1: 3 pips
+
+        expect(
+          engine.placeTile(0, const DominoTile(5, 5), ChainEndSide.right),
+          isTrue,
+        );
+        expect(engine.isRoundOver, isTrue);
+        // Team 1 has 7 + 3 = 10 pips; Team 0 also got +10 All-Fives = 20 total.
+        expect(engine.lastRoundPoints, 10);
+        expect(engine.teamScores[0], 20);
+        expect(engine.teamScores[1], 0);
+        expect(players[0].score, 20);
+      },
+    );
+
+    test('tracks multi-round Race-to-Target match over and resetMatch()', () {
+      final players = makePlayers(2);
+      final engine = DominoesEngine(
+        players: players,
+        random: math.Random(40),
+        targetScore: 50,
+      );
+      engine.currentPlayerIndex = 0;
+      engine.boneyard.clear();
+      players[0].hand
+        ..clear()
+        ..add(const DominoTile(1, 1));
+      players[1].hand
+        ..clear()
+        ..add(const DominoTile(6, 6)); // 12 pips
+
+      engine.placeTile(0, const DominoTile(1, 1), ChainEndSide.right);
+      expect(engine.isRoundOver, isTrue);
+      expect(engine.isMatchOver, isFalse);
+
+      engine.startRound();
+      engine.currentPlayerIndex = 0;
+      engine.boneyard.clear();
+      players[0].score = 40;
+      players[0].hand
+        ..clear()
+        ..add(const DominoTile(2, 2));
+      players[1].hand
+        ..clear()
+        ..add(const DominoTile(6, 6)); // +12 -> 52 >= 50!
+      engine.placeTile(0, const DominoTile(2, 2), ChainEndSide.right);
+      expect(engine.isMatchOver, isTrue);
+
+      engine.resetMatch();
+      expect(engine.roundNumber, 1);
+      expect(engine.players.every((p) => p.score == 0), isTrue);
+      expect(engine.isMatchOver, isFalse);
+    });
+
+    test('recommendMove and playedSuitCounts evaluate board accurately', () {
+      final players = makePlayers(2);
+      final engine = DominoesEngine(
+        players: players,
+        random: math.Random(50),
+        allFivesEnabled: true,
+      );
+      engine.currentPlayerIndex = 0;
+      engine.boardChain.add(
+        const PlacedDomino(
+          tile: DominoTile(2, 6),
+          displayLeft: 2,
+          displayRight: 6,
+          placedBy: 'seed',
+        ),
+      );
+      engine.boardChain.add(
+        const PlacedDomino(
+          tile: DominoTile(6, 6),
+          displayLeft: 6,
+          displayRight: 6,
+          placedBy: 'seed',
+        ),
+      );
+      engine.leftEnd = 2;
+      engine.rightEnd = 6;
+      players[0].hand
+        ..clear()
+        ..addAll([const DominoTile(2, 4), const DominoTile(6, 1)]);
+
+      final rec = engine.recommendMove(0);
+      expect(rec, isNotNull);
+      expect(rec!.tile, const DominoTile(2, 4));
+      expect(rec.reason, contains('All-Fives'));
+
+      final counts = DominoesEngine.playedSuitCounts(engine.boardChain);
+      expect(counts[2], 1);
+      expect(counts[6], 2);
+      expect(counts[0], 0);
+    });
   });
 }
