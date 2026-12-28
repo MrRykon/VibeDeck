@@ -11,9 +11,11 @@ import '../services/profile_storage_service.dart';
 import '../theme/vibe_theme.dart';
 import '../widgets/ad_banner_slot.dart';
 import '../widgets/cartoon_widgets.dart';
+import 'party_bounties_and_forfeits_sheet.dart';
 import 'party_room_screen.dart';
 import 'party_toolkit_sheets.dart';
 import 'profile_stats_screen.dart';
+import 'vibe_puzzles_screen.dart';
 import 'vibe_spin_sheet.dart';
 
 /// Main VibeDeck Home Hub displaying the player profile top bar, distinct
@@ -325,17 +327,21 @@ class HomeHubScreen extends StatelessWidget {
                         SliverToBoxAdapter(
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
-                            child: const Row(
+                            child: const Wrap(
+                              spacing: 10,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 Text(
                                   'VibeDeck',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 30,
                                     fontWeight: FontWeight.w900,
                                     letterSpacing: -0.6,
                                   ),
                                 ),
-                                SizedBox(width: 10),
                                 NeonBadge(
                                   label: 'PARTY HUB',
                                   color: VibeColors.electricCyan,
@@ -347,64 +353,149 @@ class HomeHubScreen extends StatelessWidget {
                         SliverToBoxAdapter(
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                            child: Row(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Expanded(
-                                  child: SizedBox(
-                                    height: 38,
-                                    child: BouncyCartoonButton(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                      ),
-                                      backgroundColor: VibeColors.hotMagenta,
-                                      borderRadius: 12,
-                                      borderWidth: 2.5,
-                                      onPressed: () =>
-                                          VibeSpinSheet.show(context),
-                                      child: const Text(
-                                        '🎡 VIBE SPIN',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w900,
-                                          color: VibeColors.textPrimary,
-                                          letterSpacing: 0.4,
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: SizedBox(
+                                        height: 38,
+                                        child: BouncyCartoonButton(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          backgroundColor:
+                                              VibeColors.hotMagenta,
+                                          borderRadius: 12,
+                                          borderWidth: 2.5,
+                                          onPressed: () =>
+                                              VibeSpinSheet.show(context),
+                                          child: const Text(
+                                            '🎡 VIBE SPIN',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w900,
+                                              color: VibeColors.textPrimary,
+                                              letterSpacing: 0.4,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: SizedBox(
+                                        height: 38,
+                                        child: BouncyCartoonButton(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          backgroundColor:
+                                              VibeColors.surfaceLight,
+                                          borderColor: VibeColors.warmGold,
+                                          borderRadius: 12,
+                                          borderWidth: 2.5,
+                                          onPressed: () =>
+                                              WhoGoesFirstSheet.show(
+                                                context,
+                                                hostName: profileService
+                                                    .profile
+                                                    .displayName,
+                                              ),
+                                          child: const Text(
+                                            '⚡ WHO GOES 1ST?',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w900,
+                                              color: VibeColors.warmGold,
+                                              letterSpacing: 0.3,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: SizedBox(
-                                    height: 38,
-                                    child: BouncyCartoonButton(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                      ),
-                                      backgroundColor: VibeColors.surfaceLight,
-                                      borderColor: VibeColors.warmGold,
-                                      borderRadius: 12,
-                                      borderWidth: 2.5,
-                                      onPressed: () => WhoGoesFirstSheet.show(
-                                        context,
-                                        hostName:
-                                            profileService.profile.displayName,
-                                      ),
-                                      child: const Text(
-                                        '⚡ WHO GOES 1ST?',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w900,
-                                          color: VibeColors.warmGold,
-                                          letterSpacing: 0.3,
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: SizedBox(
+                                        height: 38,
+                                        child: BouncyCartoonButton(
+                                          key: const Key(
+                                            'home_slam_puzzles_button',
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                          ),
+                                          backgroundColor:
+                                              VibeColors.surfaceLight,
+                                          borderColor: VibeColors.acidLime,
+                                          borderRadius: 12,
+                                          borderWidth: 2.5,
+                                          onPressed: () {
+                                            Navigator.of(context).push(
+                                              VibePageRoute(
+                                                builder: (_) =>
+                                                    const VibePuzzlesScreen(),
+                                              ),
+                                            );
+                                          },
+                                          child: const Text(
+                                            '🧠 SLAM PUZZLES',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w900,
+                                              color: VibeColors.acidLime,
+                                              letterSpacing: 0.3,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: SizedBox(
+                                        height: 38,
+                                        child: BouncyCartoonButton(
+                                          key: const Key(
+                                            'home_bounties_dares_button',
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                          ),
+                                          backgroundColor:
+                                              VibeColors.surfaceLight,
+                                          borderColor:
+                                              VibeColors.comingSoonViolet,
+                                          borderRadius: 12,
+                                          borderWidth: 2.5,
+                                          onPressed: () =>
+                                              PartyBountiesSheet.show(context),
+                                          child: const Text(
+                                            '🎯 BOUNTIES & DARES',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w900,
+                                              color:
+                                                  VibeColors.comingSoonViolet,
+                                              letterSpacing: 0.2,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),

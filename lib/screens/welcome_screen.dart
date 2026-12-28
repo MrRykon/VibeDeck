@@ -464,7 +464,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               crossAxisCount: 4,
               mainAxisSpacing: 8,
               crossAxisSpacing: 8,
-              childAspectRatio: 0.9,
+              childAspectRatio: 0.80,
             ),
             itemCount: PresetAvatars.all.length,
             itemBuilder: (context, index) {
@@ -489,24 +489,31 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       width: selected ? 3 : 2,
                     ),
                   ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(avatar.emoji, style: const TextStyle(fontSize: 24)),
-                      const SizedBox(height: 2),
-                      Text(
-                        avatar.label.split(' ').last,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w900,
-                          color: selected
-                              ? avatar.accentColor
-                              : VibeColors.textMuted,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          avatar.emoji,
+                          style: const TextStyle(fontSize: 24),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          avatar.label.split(' ').last,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                            color: selected
+                                ? avatar.accentColor
+                                : VibeColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );

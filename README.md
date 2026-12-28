@@ -51,6 +51,11 @@ Test **VibeDeck** on your phone before publishing to Google Play or the App Stor
 - **Try It Anytime:** Tap **Simulate App Reinstall** inside **Profile & Stats** to preview the reinstall detection & recovery flow right away.
 
 ### Standout Party Features
+- **Neon Slam Puzzles (`VibePuzzlesScreen`):** 8 handcrafted Double-Six tactical brainteasers (All-Fives, Twin-Double Muggins, Lockout Block, Capicúa) with 1–3 star local mastery.
+- **Session Bounties & Loser's Neon Forfeit Deck (`PartyBountiesSheet`):** Rotating game-night bounties + 14 safe 3D-flip party forfeit cards + custom local forfeits.
+- **Live Rivalry Scorekeeper (`WhoGoesFirstSheet`):** In-person score tracker (`+1`/`+5`/`-1`, `Free`/`50`/`100`/`150` targets, leader crown glow) alongside Starter Picker & 2v2 Team Splitter.
+- **2D Snaking Chain & Spinner Crown Aura:** Toggle live between `🐍 SNAKE` serpentine tabletop rows and `↔️ LINEAR` view, with a golden/cyan crown halo on the first placed double (*The Spinner*).
+- **Capicúa (+10 Both-Ends Finish), Fan-Deal, Arcade Callouts & Move Log:** Optional Capicúa house rule, round-start fan-deal entrance, velocity-tilt flight & dual shockwave double slams, floating arcade callouts, `"1 LEFT!"` seat badges, and live `Move History` in the Suit Tracker & Round-End modal.
 - **4-Sided Dominoes Tabletop (`1 Player Per Side`):** 4-player games seat **Bottom, Left, Top, and Right** around a live neon tabletop felt arena with face-down mini domino racks and glowing `TURN` halos.
 - **Realistic Tile Flight & Draw Animations:** Every player and AI bot visibly **lifts, aims, curves, rotates, and slams** their domino onto the matching glowing chain end with an expanding neon slam ripple, damped shake, haptics, and upright crosswise doubles — plus animated boneyard draws, online opponent flights, and a `Normal` / `Fast` speed toggle.
 - **2v2 Team Partners Mode:** Toggle **Team Cyan** (*Bottom + Top*) vs **Team Magenta** (*Left + Right*) in 4-player matches — round wins score only opposing team pips!
@@ -186,7 +191,9 @@ lib/
 │   ├── vibe_loading_screen.dart     # Creative cascading-dominoes & equalizer loading screen
 │   ├── welcome_screen.dart          # First-time setup & reinstall profile recovery/replacement
 │   ├── vibe_spin_sheet.dart         # 8-slice neon party rule spinner wheel
-│   ├── party_toolkit_sheets.dart    # Who Goes 1st highlighter sweep & 2v2/Team splitter
+│   ├── party_toolkit_sheets.dart    # Who Goes 1st sweep, 2v2/Team splitter & Rivalry Scorekeeper
+│   ├── party_bounties_and_forfeits_sheet.dart # Rotating session bounties & 3D-flip forfeit deck
+│   ├── vibe_puzzles_screen.dart     # 8 handcrafted Neon Slam tactical domino puzzles
 │   ├── home_hub_screen.dart         # Profile bar, toolkit row, sample-card previews & Banner Ad
 │   ├── party_room_screen.dart       # Host/Join 4-char code lobby & Firebase setup card
 │   └── profile_stats_screen.dart    # Device Link, skins, felt themes, achievements & Prompts Vault
@@ -211,7 +218,8 @@ firebase/
 test/
 ├── dominoes_engine_test.dart        # Double-Six, seats, orientation, 2v2 teams, Target, Hints & Bots
 ├── home_and_dominoes_widget_test.dart # 4-sided 360x780, flying tile, Welcome, Spin & Toolkit tests
-└── profile_and_decks_test.dart      # Scoring rule, DeviceVault, felt themes, ranks & RTDB tests
+├── profile_and_decks_test.dart      # Scoring rule, DeviceVault, felt themes, ranks & RTDB tests
+└── swarm_mechanics_and_features_test.dart # Conservation, multi-viewport, puzzles, bounties & Capicúa tests
 ```
 
 ## 🛠️ Development & Verification

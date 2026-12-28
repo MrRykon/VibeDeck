@@ -276,12 +276,14 @@ class NeonBadge extends StatelessWidget {
     required this.color,
     this.icon,
     this.filled = false,
+    this.glow = false,
   });
 
   final String label;
   final Color color;
   final IconData? icon;
   final bool filled;
+  final bool glow;
 
   @override
   Widget build(BuildContext context) {
@@ -292,6 +294,15 @@ class NeonBadge extends StatelessWidget {
         color: filled ? color : color.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: color, width: 2),
+        boxShadow: glow
+            ? [
+                BoxShadow(
+                  color: color.withValues(alpha: 0.55),
+                  blurRadius: 12,
+                  spreadRadius: 1,
+                ),
+              ]
+            : null,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -314,6 +325,57 @@ class NeonBadge extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Thick-bordered 2D cartoon arcade chip used for floating callouts and seat reactions.
+class CartoonCalloutChip extends StatelessWidget {
+  const CartoonCalloutChip({
+    super.key,
+    required this.label,
+    required this.accentColor,
+    this.fontSize = 13,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+  });
+
+  final String label;
+  final Color accentColor;
+  final double fontSize;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: VibeColors.surfaceCard,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: accentColor, width: 2.5),
+        boxShadow: [
+          const BoxShadow(
+            color: VibeColors.borderDark,
+            offset: Offset(0, 3),
+            blurRadius: 0,
+          ),
+          BoxShadow(
+            color: accentColor.withValues(alpha: 0.55),
+            blurRadius: 14,
+            spreadRadius: 1,
+          ),
+        ],
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: fontSize,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.5,
+          color: VibeColors.textPrimary,
+        ),
       ),
     );
   }

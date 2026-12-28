@@ -10,6 +10,8 @@ import '../services/deck_manager_service.dart';
 import '../services/profile_storage_service.dart';
 import '../theme/vibe_theme.dart';
 import '../widgets/cartoon_widgets.dart';
+import 'party_bounties_and_forfeits_sheet.dart';
+import 'vibe_puzzles_screen.dart';
 import 'welcome_screen.dart';
 
 /// Local Player Profile, Lifetime Trophy Stats, Custom Prompts Vault, and
@@ -35,6 +37,9 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
       TextEditingController();
 
   String _selectedPromptGameId = CharadesGame.gameId;
+  int _solvedPuzzles = 0;
+  int _earnedPuzzleStars = 0;
+  PartyBountiesSummary _bountiesSummary = const PartyBountiesSummary();
 
   @override
   void initState() {
@@ -42,6 +47,18 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
     _nameController = TextEditingController(
       text: widget.profileService.profile.displayName,
     );
+    _loadLocalExtrasProgress();
+  }
+
+  Future<void> _loadLocalExtrasProgress() async {
+    final starsMap = await VibePuzzlesScreen.loadSavedStars();
+    final bountySummary = await PartyBountiesSheet.loadSummary();
+    if (!mounted) return;
+    setState(() {
+      _solvedPuzzles = starsMap.values.where((s) => s > 0).length;
+      _earnedPuzzleStars = VibePuzzlesScreen.totalStars(starsMap);
+      _bountiesSummary = bountySummary;
+    });
   }
 
   @override
@@ -131,6 +148,8 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                       const SizedBox(height: 16),
                       _buildDominoStatsCard(dominoStats),
                       const SizedBox(height: 16),
+                      _buildSlamAndBountyCard(),
+                      const SizedBox(height: 16),
                       _buildAchievementsCard(profile),
                       const SizedBox(height: 16),
                       _buildCustomPromptsVault(),
@@ -179,12 +198,16 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                       size: 18,
                     ),
                     const SizedBox(width: 5),
-                    Text(
-                      '${profile.globalLifetimePoints} Lifetime Pts',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        color: VibeColors.warmGold,
+                    Expanded(
+                      child: Text(
+                        '${profile.globalLifetimePoints} Lifetime Pts',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          color: VibeColors.warmGold,
+                        ),
                       ),
                     ),
                   ],
@@ -269,7 +292,7 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
               crossAxisCount: 4,
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: 0.88,
+              childAspectRatio: 0.72,
             ),
             itemCount: PresetAvatars.all.length,
             itemBuilder: (context, index) {
@@ -278,7 +301,7 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
               return GestureDetector(
                 onTap: () => widget.profileService.updateAvatar(avatar.id),
                 child: Container(
-                  padding: const EdgeInsets.all(6),
+                  padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
                     color: selected
                         ? avatar.accentColor.withValues(alpha: 0.16)
@@ -302,8 +325,16 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(avatar.emoji, style: const TextStyle(fontSize: 26)),
-                      const SizedBox(height: 4),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            avatar.emoji,
+                            style: const TextStyle(fontSize: 26),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
                       Text(
                         avatar.label.split(' ').last,
                         maxLines: 1,
@@ -371,6 +402,127 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                 label: 'Best Streak',
                 value: '${stats.bestStreak}',
                 color: VibeColors.hotMagenta,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSlamAndBountyCard() {
+    final totalPuzzles = VibePuzzlesScreen.catalog.length;
+    final maxStars = totalPuzzles * 3;
+    return CartoonCard(
+      borderColor: VibeColors.acidLime,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.psychology_rounded, color: VibeColors.acidLime),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Slam Puzzle & Bounty Progress',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                ),
+              ),
+              NeonBadge(label: 'OFFLINE LOCAL', color: VibeColors.acidLime),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Tracked locally on this device — separate from online Party Room trophy points.',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: VibeColors.textMuted,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _StatTile(
+                label: 'Puzzles',
+                value: '$_solvedPuzzles/$totalPuzzles',
+                color: VibeColors.electricCyan,
+              ),
+              const SizedBox(width: 8),
+              _StatTile(
+                label: 'Stars',
+                value: '$_earnedPuzzleStars/$maxStars',
+                color: VibeColors.warmGold,
+              ),
+              const SizedBox(width: 8),
+              _StatTile(
+                label: 'Bounties',
+                value: '${_bountiesSummary.lifetimeClaimed}',
+                color: VibeColors.comingSoonViolet,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 38,
+                  child: BouncyCartoonButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    backgroundColor: VibeColors.surfaceLight,
+                    borderColor: VibeColors.acidLime,
+                    borderRadius: 12,
+                    borderWidth: 2,
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        VibePageRoute(
+                          builder: (_) => const VibePuzzlesScreen(),
+                        ),
+                      );
+                      await _loadLocalExtrasProgress();
+                    },
+                    child: const Text(
+                      '🧠 SLAM PUZZLES',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: VibeColors.acidLime,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 38,
+                  child: BouncyCartoonButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    backgroundColor: VibeColors.surfaceLight,
+                    borderColor: VibeColors.comingSoonViolet,
+                    borderRadius: 12,
+                    borderWidth: 2,
+                    onPressed: () async {
+                      await PartyBountiesSheet.show(context);
+                      await _loadLocalExtrasProgress();
+                    },
+                    child: const Text(
+                      '🎯 BOUNTIES & DARES',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: VibeColors.comingSoonViolet,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
