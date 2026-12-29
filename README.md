@@ -51,6 +51,11 @@ Test **VibeDeck** on your phone before publishing to Google Play or the App Stor
 - **Try It Anytime:** Tap **Simulate App Reinstall** inside **Profile & Stats** to preview the reinstall detection & recovery flow right away.
 
 ### Standout Party Features
+- **Expanded Grand Arena Dominoes Table:** Larger neon felt tabletop painted with diamond weave, inlaid stitched border, glowing corner rivets, center domino medallion watermark, slim side seat rails, and a collapsible taunt bar (`💬`).
+- **Turn-Only Pop-Up / Auto-Hide Hands:** Inactive players' and bots' domino racks stay tucked away so the table breathes bigger — hands automatically **pop up** only on that player's/bot's active turn (with a manual `🔽`/`🔼` tray toggle for human players).
+- **Shrunk Placed Tiles, Shrink-Settle & Zoom Modes:** Placed dominoes smoothly taper and shrink down onto the felt (`1.24× → 1.0×` settle bounce) for extra flow and space — switch live between `🔍 AUTO`, `🔍 MINI`, and `🔍 COZY` table zoom.
+- **3-Stage Neon Boss Gauntlet (`DominoBossGauntlet`):** Battle **VoltBot** → **DiscoAI** (*All-Fives*) → **KingNova** (*All-Fives + Capicúa*), each on its signature tabletop felt, earning local Gauntlet Crowns (offline, never mutates online Party Room stats).
+- **Smart Hand Sorter, Live `Σ` Sum Pill, Knock-on-Pass & Hot Streaks:** Sort hands by `ORDER`, `PLAYABLE`, or `PIPS`; watch the open-end `Σ` pill glow gold on multiples of 5; trigger dual knock rings when passing; earn `🔥 HOT STREAK x3+` callouts; and pull a **`🔥 DRAW LOSER'S FORFEIT`** card right from the Round-End modal.
 - **Neon Slam Puzzles (`VibePuzzlesScreen`):** 8 handcrafted Double-Six tactical brainteasers (All-Fives, Twin-Double Muggins, Lockout Block, Capicúa) with 1–3 star local mastery.
 - **Session Bounties & Loser's Neon Forfeit Deck (`PartyBountiesSheet`):** Rotating game-night bounties + 14 safe 3D-flip party forfeit cards + custom local forfeits.
 - **Live Rivalry Scorekeeper (`WhoGoesFirstSheet`):** In-person score tracker (`+1`/`+5`/`-1`, `Free`/`50`/`100`/`150` targets, leader crown glow) alongside Starter Picker & 2v2 Team Splitter.

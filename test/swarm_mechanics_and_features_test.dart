@@ -1360,4 +1360,436 @@ void main() {
       },
     );
   });
+
+  group('Wave 3 — v1.4.0 Bigger Table, Pop-Up Turn Hands, Shrunk Placed Tiles & Boss Gauntlet', () {
+    testWidgets(
+      'Inactive players/bots hide dominoes while active turn pops up and expands table when hidden',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final services = await buildServices();
+        final players = makePlayers(4);
+        final engine = DominoesEngine(
+          players: players,
+          random: math.Random(101),
+        );
+        engine.currentPlayerIndex = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: VibeTheme.darkTheme,
+            home: DominoesBoardScreen.passAndPlay(
+              players: players,
+              profileService: services.profileService,
+              initialEngine: engine,
+              initialPrivacyCurtain: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Human active: bottom hand visible; all 3 inactive bots' racks hidden.
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('table_seat_bottom')),
+            matching: find.byType(Draggable<DominoTile>),
+          ),
+          findsWidgets,
+        );
+        expect(find.byKey(const Key('hidden_hand_pill')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('active_seat_rack_left')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('active_seat_rack_top')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('active_seat_rack_right')),
+          findsNothing,
+        );
+
+        final humanTurnArenaHeight = tester
+            .getSize(find.byKey(const ValueKey('domino_table_arena')))
+            .height;
+
+        // Manual tray tuck expands table vertically and hides bottom draggables.
+        final trayToggle = find.byKey(const ValueKey('hand_tray_toggle'));
+        await tester.tap(trayToggle);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hidden_hand_pill')), findsOneWidget);
+        final collapsedArenaHeight = tester
+            .getSize(find.byKey(const ValueKey('domino_table_arena')))
+            .height;
+        expect(collapsedArenaHeight, greaterThan(humanTurnArenaHeight + 80));
+
+        // Re-open tray cleanly.
+        await tester.tap(trayToggle);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hidden_hand_pill')), findsNothing);
+
+        // Bot turn (Left seat, index 1): inspect immediately before bot timer fires.
+        final botPlayers = makePlayers(4);
+        final botEngine = DominoesEngine(
+          players: botPlayers,
+          random: math.Random(202),
+        );
+        botEngine.currentPlayerIndex = 1;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: VibeTheme.darkTheme,
+            home: DominoesBoardScreen.passAndPlay(
+              key: const ValueKey('bot_turn_board'),
+              players: botPlayers,
+              profileService: services.profileService,
+              initialEngine: botEngine,
+              initialPrivacyCurtain: false,
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('table_seat_bottom')),
+            matching: find.byType(Draggable<DominoTile>),
+          ),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('hidden_hand_pill')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('active_seat_rack_left')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('active_seat_rack_top')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('active_seat_rack_right')),
+          findsNothing,
+        );
+
+        final botTurnArenaHeight = tester
+            .getSize(find.byKey(const ValueKey('domino_table_arena')))
+            .height;
+        expect(botTurnArenaHeight, greaterThan(humanTurnArenaHeight + 60));
+
+        // Advance past bot think & flight animations to settle cleanly.
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Placed dominoes shrink on table compared to hand tiles and zoom toggle cycles cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final services = await buildServices();
+        final players = makePlayers(2, mixDifficulties: false);
+        final engine = DominoesEngine(players: players, allFivesEnabled: true);
+        engine.currentPlayerIndex = 0;
+        engine.boardChain.add(
+          const PlacedDomino(
+            tile: DominoTile(2, 3),
+            displayLeft: 2,
+            displayRight: 3,
+            placedBy: 'p0',
+          ),
+        );
+        engine.leftEnd = 2;
+        engine.rightEnd = 3;
+        players[0].hand
+          ..clear()
+          ..addAll([const DominoTile(3, 6), const DominoTile(1, 4)]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: VibeTheme.darkTheme,
+            home: DominoesBoardScreen.passAndPlay(
+              players: players,
+              profileService: services.profileService,
+              initialEngine: engine,
+              initialPrivacyCurtain: false,
+              allFivesEnabled: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final boardTileSize = tester.getSize(
+          find.byKey(const ValueKey('board_domino_2_3')),
+        );
+        final handTileSize = tester.getSize(
+          find.byKey(const ValueKey('hand_domino_3_6')),
+        );
+        final boardArea = boardTileSize.width * boardTileSize.height;
+        final handArea = handTileSize.width * handTileSize.height;
+        expect(boardArea, lessThan(handArea * 0.60));
+
+        final zoomBtn = find.byKey(const ValueKey('board_zoom_toggle'));
+        expect(find.text('🔍 AUTO'), findsOneWidget);
+        await tester.tap(zoomBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('🔍 MINI'), findsOneWidget);
+        await tester.tap(zoomBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('🔍 COZY'), findsOneWidget);
+        await tester.tap(zoomBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('🔍 AUTO'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test('playStreaks increments on consecutive placements and resets on draw or pass', () {
+      final players = makePlayers(2, mixDifficulties: false);
+      final engine = DominoesEngine(players: players);
+      engine.currentPlayerIndex = 0;
+      engine.boardChain.clear();
+      engine.leftEnd = null;
+      engine.rightEnd = null;
+      engine.boneyard
+        ..clear()
+        ..add(const DominoTile(0, 0));
+      players[0].hand
+        ..clear()
+        ..addAll([
+          const DominoTile(6, 6),
+          const DominoTile(5, 6),
+          const DominoTile(4, 5),
+          const DominoTile(1, 3),
+        ]);
+      players[1].hand
+        ..clear()
+        ..addAll([
+          const DominoTile(6, 4),
+          const DominoTile(4, 3),
+          const DominoTile(2, 2),
+        ]);
+
+      // Player 0 plays 3 times (interleaved with Player 1 passes/draws/plays).
+      expect(
+        engine.placeTile(0, const DominoTile(6, 6), ChainEndSide.right),
+        isTrue,
+      );
+      expect(engine.playStreaks['p0'], 1);
+      expect(engine.lastActorStreak, 1);
+
+      expect(
+        engine.placeTile(1, const DominoTile(6, 4), ChainEndSide.right),
+        isTrue,
+      );
+      expect(
+        engine.placeTile(0, const DominoTile(5, 6), ChainEndSide.left),
+        isTrue,
+      );
+      expect(engine.playStreaks['p0'], 2);
+
+      expect(engine.drawFromBoneyard(1), const DominoTile(0, 0));
+      expect(engine.playStreaks['p1'], 0);
+      expect(engine.lastActorStreak, 0);
+
+      expect(
+        engine.placeTile(1, const DominoTile(4, 3), ChainEndSide.right),
+        isTrue,
+      );
+      expect(
+        engine.placeTile(0, const DominoTile(4, 5), ChainEndSide.left),
+        isTrue,
+      );
+      expect(engine.playStreaks['p0'], 3);
+      expect(engine.lastActorStreak, 3);
+
+      // Force pass reset with empty boneyard.
+      engine.boneyard.clear();
+      engine.currentPlayerIndex = 1;
+      players[1].hand
+        ..clear()
+        ..add(const DominoTile(0, 1));
+      expect(engine.passTurn(1), isTrue);
+      expect(engine.playStreaks['p1'], 0);
+      expect(engine.lastActorStreak, 0);
+    });
+
+    testWidgets(
+      'Open-end sum badge highlights multiples of 5, hand sort cycles, and pass triggers knock overlay',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final services = await buildServices();
+        final players = makePlayers(2, mixDifficulties: false);
+        final engine = DominoesEngine(players: players, allFivesEnabled: true);
+        engine.currentPlayerIndex = 0;
+        engine.boneyard.clear();
+        engine.boardChain.add(
+          const PlacedDomino(
+            tile: DominoTile(2, 3),
+            displayLeft: 2,
+            displayRight: 3,
+            placedBy: 'p0',
+          ),
+        );
+        engine.leftEnd = 2;
+        engine.rightEnd = 3;
+        // Player 0 has no matching tiles -> PASS button visible.
+        players[0].hand
+          ..clear()
+          ..addAll([const DominoTile(0, 1), const DominoTile(5, 6)]);
+        // Ensure Player 1 has a disjoint tile (no duplicate [2|3]).
+        players[1].hand
+          ..clear()
+          ..addAll([const DominoTile(0, 4), const DominoTile(3, 6)]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: VibeTheme.darkTheme,
+            home: DominoesBoardScreen.passAndPlay(
+              players: players,
+              profileService: services.profileService,
+              initialEngine: engine,
+              initialPrivacyCurtain: false,
+              allFivesEnabled: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('board_open_sum_badge')),
+          findsOneWidget,
+        );
+        expect(find.text('Σ 5 🔥'), findsOneWidget);
+
+        final sortBtn = find.byKey(const ValueKey('hand_sort_button'));
+        expect(find.text('🔀 ORDER'), findsOneWidget);
+        await tester.tap(sortBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('🔀 PLAYABLE'), findsOneWidget);
+        await tester.tap(sortBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('🔀 PIPS'), findsOneWidget);
+
+        // Pass triggers bounded knock ripple overlay and settles cleanly.
+        await tester.tap(find.text('PASS'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(
+          find.byKey(const ValueKey('table_knock_overlay')),
+          findsOneWidget,
+        );
+
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('table_knock_overlay')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Neon Boss Gauntlet launches Stage 1/3, conquers Stage 3/3 locally without mutating profile, and opens forfeit deck',
+      (tester) async {
+        final services = await buildServices();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: VibeTheme.darkTheme,
+            home: DominoesModeSelectorScreen(
+              profileService: services.profileService,
+              onSelectPartyRoom: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final startGauntlet = find.byKey(
+          const ValueKey('start_boss_gauntlet_button'),
+        );
+        await tester.scrollUntilVisible(
+          startGauntlet,
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(startGauntlet);
+        await tester.pumpAndSettle();
+        await tester.tap(startGauntlet);
+        await tester.pumpAndSettle();
+        expect(find.text('⚔️ BOSS 1/3'), findsOneWidget);
+
+        // Jump to final boss Stage 3/3 with guaranteed winning tile [5|5].
+        final bossPlayers = [
+          DominoPlayer(id: 'local_0', name: 'Hero', avatarId: 'cyber_fox'),
+          DominoPlayer(
+            id: 'boss_2',
+            name: 'KingNova',
+            avatarId: 'party_king',
+            isBot: true,
+            botDifficulty: BotDifficulty.tacticalPro,
+          ),
+        ];
+        final bossEngine = DominoesEngine(
+          players: bossPlayers,
+          allFivesEnabled: true,
+          capicuaEnabled: true,
+        );
+        bossEngine.currentPlayerIndex = 0;
+        bossEngine.boneyard.clear();
+        bossPlayers[0].hand
+          ..clear()
+          ..add(const DominoTile(5, 5));
+        bossPlayers[1].hand
+          ..clear()
+          ..add(const DominoTile(6, 4));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('stage_3_app'),
+            theme: VibeTheme.darkTheme,
+            home: DominoesBoardScreen.passAndPlay(
+              key: const ValueKey('boss_stage_3'),
+              players: bossPlayers,
+              profileService: services.profileService,
+              initialEngine: bossEngine,
+              initialPrivacyCurtain: false,
+              allFivesEnabled: true,
+              capicuaEnabled: true,
+              gauntletStageIndex: 2,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('⚔️ BOSS 3/3'), findsOneWidget);
+
+        final winTile = find.descendant(
+          of: find.byKey(const ValueKey('table_seat_bottom')),
+          matching: find.byType(Draggable<DominoTile>),
+        );
+        await tester.tap(winTile.first);
+        await tester.pumpAndSettle();
+
+        expect(find.text('👑 GAUNTLET CONQUERED!'), findsOneWidget);
+        final progress = await DominoBossGauntlet.loadProgress(services.prefs);
+        expect(progress.crowns, 1);
+        expect(progress.bestStage, 3);
+        expect(services.profileService.profile.globalLifetimePoints, 0);
+
+        final forfeitBtn = find.byKey(
+          const ValueKey('round_end_forfeit_button'),
+        );
+        await tester.ensureVisible(forfeitBtn);
+        await tester.tap(forfeitBtn);
+        await tester.pumpAndSettle();
+        expect(find.text("Loser's Neon Forfeit Deck"), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
 }
