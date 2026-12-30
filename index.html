@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VibeDeck — Pre-Release Test</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(160deg, #0D0F1A 0%, #15192B 100%);
+      color: #F7F9FF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #1B2038;
+      border: 3px solid #00F5FF;
+      border-radius: 26px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 7px 0 #07080F, 0 0 28px rgba(0, 245, 255, 0.22);
+    }
+    img {
+      width: 108px;
+      height: 108px;
+      border-radius: 24px;
+      border: 3px solid #FFD166;
+      box-shadow: 0 5px 0 #07080F;
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 30px;
+      font-weight: 900;
+      letter-spacing: -0.5px;
+    }
+    .badge {
+      display: inline-block;
+      margin: 8px 0 18px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 2px solid #39FF14;
+      color: #39FF14;
+      background: rgba(57, 255, 20, 0.14);
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.8px;
+    }
+    p {
+      margin: 0 0 22px;
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: #A8B1D1;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      text-decoration: none;
+      padding: 15px 16px;
+      border-radius: 18px;
+      font-weight: 900;
+      font-size: 15px;
+      border: 3px solid #07080F;
+      box-shadow: 0 5px 0 #07080F;
+      margin-bottom: 14px;
+      transition: transform 0.08s ease;
+    }
+    .btn:active { transform: translateY(2px); }
+    .btn-android {
+      background: #39FF14;
+      color: #0D0F1A;
+    }
+    .btn-ios {
+      background: #00F5FF;
+      color: #0D0F1A;
+      margin-bottom: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img src="./vibedeck_logo.png" alt="VibeDeck Logo" />
+    <h1>VibeDeck</h1>
+    <div class="badge">v1.5.0 • PRE-RELEASE</div>
+    <p>Install VibeDeck to play the new Chess game (6 Neon AI levels, optional Bullet/Blitz/Rapid timers, 6 Mate-in-1 tactics puzzles &amp; Pass &amp; Play), plus the Grand Arena Dominoes table, turn-only pop-up hands, 3-stage Boss Gauntlet, Slam Puzzles, and Bounties &amp; Forfeits.</p>
+    <a class="btn btn-android" href="./VibeDeck-android.apk">🤖 Download for Android (.apk)</a>
+    <a class="btn btn-ios" href="./ios/">🍎 Open &amp; Install for iOS</a>
+  </div>
+</body>
+</html>
