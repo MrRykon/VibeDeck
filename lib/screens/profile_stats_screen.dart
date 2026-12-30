@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../games/charades_game.dart';
+import '../games/chess_game.dart';
 import '../games/dominoes_game.dart';
 import '../games/never_have_i_ever_game.dart';
 import '../games/trivia_game.dart';
@@ -39,6 +40,9 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
   String _selectedPromptGameId = CharadesGame.gameId;
   int _solvedPuzzles = 0;
   int _earnedPuzzleStars = 0;
+  int _chessLevelsCleared = 0;
+  int _chessStars = 0;
+  int _chessSolvedPuzzles = 0;
   PartyBountiesSummary _bountiesSummary = const PartyBountiesSummary();
 
   @override
@@ -53,11 +57,17 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
   Future<void> _loadLocalExtrasProgress() async {
     final starsMap = await VibePuzzlesScreen.loadSavedStars();
     final bountySummary = await PartyBountiesSheet.loadSummary();
+    final chessData = await ChessLevelProgress.load();
     if (!mounted) return;
     setState(() {
       _solvedPuzzles = starsMap.values.where((s) => s > 0).length;
       _earnedPuzzleStars = VibePuzzlesScreen.totalStars(starsMap);
       _bountiesSummary = bountySummary;
+      _chessLevelsCleared = chessData.levelStars.values
+          .where((s) => s > 0)
+          .length;
+      _chessStars = chessData.levelStars.values.fold<int>(0, (s, v) => s + v);
+      _chessSolvedPuzzles = chessData.solvedPuzzles.length;
     });
   }
 
@@ -149,6 +159,8 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                       _buildDominoStatsCard(dominoStats),
                       const SizedBox(height: 16),
                       _buildSlamAndBountyCard(),
+                      const SizedBox(height: 16),
+                      _buildChessMasteryCard(),
                       const SizedBox(height: 16),
                       _buildAchievementsCard(profile),
                       const SizedBox(height: 16),
@@ -525,6 +537,96 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChessMasteryCard() {
+    final totalLevels = ChessLevels.all.length;
+    final maxStars = totalLevels * 3;
+    final totalPuzzles = ChessTacticsPuzzles.all.length;
+    return CartoonCard(
+      borderColor: ChessGame.accentColor,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.castle_rounded, color: ChessGame.accentColor),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Chess Mastery',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                ),
+              ),
+              NeonBadge(label: 'OFFLINE LOCAL', color: ChessGame.accentColor),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            '6 Neon AI levels, optional clocks & tactics — tracked locally without affecting online Party Room trophy points.',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: VibeColors.textMuted,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _StatTile(
+                label: 'Levels',
+                value: '$_chessLevelsCleared/$totalLevels',
+                color: ChessGame.accentColor,
+              ),
+              const SizedBox(width: 8),
+              _StatTile(
+                label: 'Stars',
+                value: '$_chessStars/$maxStars',
+                color: VibeColors.warmGold,
+              ),
+              const SizedBox(width: 8),
+              _StatTile(
+                label: 'Tactics',
+                value: '$_chessSolvedPuzzles/$totalPuzzles',
+                color: VibeColors.electricCyan,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 38,
+            child: BouncyCartoonButton(
+              key: const Key('profile_play_chess_button'),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              backgroundColor: VibeColors.surfaceLight,
+              borderColor: ChessGame.accentColor,
+              borderRadius: 12,
+              borderWidth: 2,
+              onPressed: () async {
+                await ChessGame.openModeSelector(
+                  context,
+                  profileService: widget.profileService,
+                );
+                await _loadLocalExtrasProgress();
+              },
+              child: const Text(
+                '♟️ PLAY CHESS',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w900,
+                  color: ChessGame.accentColor,
+                  letterSpacing: 0.4,
+                ),
+              ),
+            ),
           ),
         ],
       ),

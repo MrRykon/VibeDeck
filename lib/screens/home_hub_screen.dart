@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../games/charades_game.dart';
+import '../games/chess_game.dart';
 import '../games/dominoes_game.dart';
 import '../games/game_definition.dart';
 import '../games/never_have_i_ever_game.dart';
@@ -19,7 +20,7 @@ import 'vibe_puzzles_screen.dart';
 import 'vibe_spin_sheet.dart';
 
 /// Main VibeDeck Home Hub displaying the player profile top bar, distinct
-/// color-coded game cards (Dominoes active + 3 locked + "+ Coming Soon"),
+/// color-coded game cards (Dominoes & Chess active + 3 locked + "+ Coming Soon"),
 /// Host/Join Party Room quick actions, and the pinned bottom Banner Ad slot.
 class HomeHubScreen extends StatelessWidget {
   const HomeHubScreen({
@@ -62,6 +63,10 @@ class HomeHubScreen extends StatelessWidget {
       profileService: profileService,
       onSelectPartyRoom: () => _openPartyRoom(context, PartyRoomEntryMode.host),
     );
+  }
+
+  void _openChess(BuildContext context) {
+    ChessGame.openModeSelector(context, profileService: profileService);
   }
 
   void _showLockedGameDialog(BuildContext context, VibeGameDefinition game) {
@@ -300,6 +305,7 @@ class HomeHubScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final games = [
       DominoesGame.definition(onOpen: () => _openDominoes(context)),
+      ChessGame.definition(onOpen: () => _openChess(context)),
       CharadesGame.definition(),
       NeverHaveIEverGame.definition(),
       TriviaGame.definition(),

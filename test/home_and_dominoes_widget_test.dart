@@ -65,7 +65,8 @@ void main() {
       expect(find.text('0'), findsOneWidget);
 
       expect(find.text('Dominoes'), findsOneWidget);
-      expect(find.text('PLAYABLE'), findsOneWidget);
+      expect(find.text('Chess'), findsOneWidget);
+      expect(find.text('PLAYABLE'), findsNWidgets(2));
       expect(find.text('Charades'), findsOneWidget);
       expect(find.text('Never Have I Ever'), findsOneWidget);
       expect(find.text('Trivia'), findsOneWidget);

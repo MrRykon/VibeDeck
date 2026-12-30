@@ -15,6 +15,7 @@ abstract final class VibeColors {
   static const Color acidLime = Color(0xFF39FF14);
   static const Color warmGold = Color(0xFFFFD166);
   static const Color comingSoonViolet = Color(0xFF8B7CFF);
+  static const Color neonOrange = Color(0xFFFF7A00);
 
   // Text & neutrals
   static const Color textPrimary = Color(0xFFF7F9FF);
