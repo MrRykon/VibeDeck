@@ -152,10 +152,38 @@ class ChessMove {
   );
 }
 
+/// Playable Chess rule variants.
+enum ChessVariant {
+  classic,
+  kingOfTheHill,
+  freestyle;
+
+  String get label => switch (this) {
+    ChessVariant.classic => '🏛️ Classic',
+    ChessVariant.kingOfTheHill => '⛰️ King of the Hill',
+    ChessVariant.freestyle => '🎲 Freestyle',
+  };
+
+  String get shortLabel => switch (this) {
+    ChessVariant.classic => 'CLASSIC',
+    ChessVariant.kingOfTheHill => 'KOTH',
+    ChessVariant.freestyle => '960',
+  };
+
+  String get description => switch (this) {
+    ChessVariant.classic =>
+      'Standard 8×8 rules with full castling & en passant.',
+    ChessVariant.kingOfTheHill => 'Checkmate OR march your King onto the glowing center hill (d4/e4/d5/e5)!',
+    ChessVariant.freestyle =>
+      'Shuffled army with opposite-color bishops & castling intact.',
+  };
+}
+
 /// Terminal or active status of a chess match.
 enum ChessGameStatus {
   playing,
   checkmate,
+  hillConquered,
   stalemate,
   insufficientMaterial,
   fiftyMoveRule,
@@ -198,13 +226,58 @@ class _UndoSnapshot {
 
 /// Full pure-Dart Chess engine (`0..63`, row 0 = rank 8, row 7 = rank 1).
 class ChessEngine {
-  ChessEngine({String? fen}) : board = List<ChessPiece?>.filled(64, null) {
-    loadFen(fen ?? startingFen);
+  ChessEngine({String? fen, this.variant = ChessVariant.classic})
+    : board = List<ChessPiece?>.filled(64, null) {
+    loadFen(
+      fen ??
+          (variant == ChessVariant.freestyle
+              ? generateFreestyleFen()
+              : startingFen),
+    );
   }
 
   static const String startingFen =
       'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
+  /// Glowing center hill squares (`d5`, `e5`, `d4`, `e4`) for King of the Hill.
+  static const Set<int> hillSquares = {27, 28, 35, 36};
+
+  /// Generates a mirrored Freestyle back-rank FEN preserving opposite-color
+  /// bishops, King on `e`, and Rooks on `a`/`h` for full `O-O`/`O-O-O` castling.
+  static String generateFreestyleFen([math.Random? random]) {
+    final rng = random ?? math.Random();
+    String whiteRank = 'RNBQKBNR';
+    for (var attempt = 0; attempt < 24; attempt++) {
+      final rank = List<String>.filled(8, '');
+      rank[0] = 'R';
+      rank[4] = 'K';
+      rank[7] = 'R';
+      final evenSlots = [2, 6];
+      final oddSlots = [1, 3, 5];
+      final b1 = evenSlots[rng.nextInt(evenSlots.length)];
+      final b2 = oddSlots[rng.nextInt(oddSlots.length)];
+      rank[b1] = 'B';
+      rank[b2] = 'B';
+      final open = [
+        for (var i = 0; i < 8; i++)
+          if (rank[i].isEmpty) i,
+      ];
+      final qSlot = open.removeAt(rng.nextInt(open.length));
+      rank[qSlot] = 'Q';
+      for (final nSlot in open) {
+        rank[nSlot] = 'N';
+      }
+      final candidate = rank.join();
+      if (candidate != 'RNBQKBNR') {
+        whiteRank = candidate;
+        break;
+      }
+    }
+    final blackRank = whiteRank.toLowerCase();
+    return '$blackRank/pppppppp/8/8/8/8/PPPPPPPP/$whiteRank w KQkq - 0 1';
+  }
+
+  final ChessVariant variant;
   final List<ChessPiece?> board;
   final List<ChessMove> moveHistory = [];
   final List<_UndoSnapshot> _undoStack = [];
@@ -243,7 +316,7 @@ class ChessEngine {
 
   /// Creates an independent deep copy for AI search and hint evaluation.
   ChessEngine clone() {
-    final copy = ChessEngine._blank();
+    final copy = ChessEngine._blank(variant: variant);
     for (var i = 0; i < 64; i++) {
       copy.board[i] = board[i];
     }
@@ -261,7 +334,8 @@ class ChessEngine {
     return copy;
   }
 
-  ChessEngine._blank() : board = List<ChessPiece?>.filled(64, null);
+  ChessEngine._blank({this.variant = ChessVariant.classic})
+    : board = List<ChessPiece?>.filled(64, null);
 
   /// Loads a standard FEN string and resets history/status.
   void loadFen(String fen) {
@@ -969,7 +1043,8 @@ class ChessEngine {
   void flagTimeout(ChessColor flaggedColor) {
     if (status != ChessGameStatus.playing) return;
     final opponent = flaggedColor.opposite;
-    if (_hasInsufficientMatingMaterialFor(opponent)) {
+    if (variant != ChessVariant.kingOfTheHill &&
+        _hasInsufficientMatingMaterialFor(opponent)) {
       status = ChessGameStatus.insufficientMaterial;
       winner = null;
       return;
@@ -979,6 +1054,20 @@ class ChessEngine {
   }
 
   void _refreshTerminalStatus() {
+    if (variant == ChessVariant.kingOfTheHill) {
+      final prevMover = sideToMove.opposite;
+      if (hillSquares.contains(findKing(prevMover))) {
+        status = ChessGameStatus.hillConquered;
+        winner = prevMover;
+        return;
+      }
+      if (hillSquares.contains(findKing(sideToMove))) {
+        status = ChessGameStatus.hillConquered;
+        winner = sideToMove;
+        return;
+      }
+    }
+
     final nextMoves = legalMoves();
     if (nextMoves.isEmpty) {
       if (isInCheck(sideToMove)) {
@@ -991,7 +1080,7 @@ class ChessEngine {
       return;
     }
 
-    if (_isInsufficientMaterial()) {
+    if (variant != ChessVariant.kingOfTheHill && _isInsufficientMaterial()) {
       status = ChessGameStatus.insufficientMaterial;
       winner = null;
       return;
@@ -1008,6 +1097,80 @@ class ChessEngine {
     }
     status = ChessGameStatus.playing;
     winner = null;
+  }
+
+  /// Returns all squares currently attacked by [attacker].
+  Set<int> attackedSquaresBy(ChessColor attacker) {
+    final result = <int>{};
+    for (var sq = 0; sq < 64; sq++) {
+      if (isSquareAttacked(sq, attacker)) result.add(sq);
+    }
+    return result;
+  }
+
+  /// Legal captures, en passant, and promotions for quiescence search.
+  List<ChessMove> legalTacticalMoves() {
+    final pseudo = _pseudoLegalMoves();
+    final tactical = <ChessMove>[];
+    final movingColor = sideToMove;
+    for (final move in pseudo) {
+      if (move.captured == null &&
+          !move.isEnPassant &&
+          move.promotion == null) {
+        continue;
+      }
+      final snap = _applyRawMove(move);
+      final leavesOwnKingInCheck = isInCheck(movingColor);
+      _revertRawMove(snap);
+      if (!leavesOwnKingInCheck) tactical.add(move);
+    }
+    return tactical;
+  }
+
+  /// Detects a recognizable classic opening name or current match phase.
+  String detectOpeningOrPhase() {
+    if (variant == ChessVariant.kingOfTheHill && moveHistory.length < 2) {
+      return '⛰️ King of the Hill';
+    }
+    if (variant == ChessVariant.freestyle && moveHistory.length < 4) {
+      return '🎲 Freestyle 960';
+    }
+    final seq = moveHistory
+        .take(8)
+        .map((m) => '${algebraic(m.from)}${algebraic(m.to)}')
+        .join(' ');
+    if (variant == ChessVariant.classic && seq.isNotEmpty) {
+      if (seq.startsWith('e2e4 e7e5 g1f3 b8c6 f1b5')) return 'Ruy Lopez';
+      if (seq.startsWith('e2e4 e7e5 g1f3 b8c6 f1c4')) return 'Italian Game';
+      if (seq.startsWith('e2e4 e7e5 g1f3 b8c6 d2d4')) return 'Scotch Game';
+      if (seq.startsWith('e2e4 e7e5 f2f4')) return 'King\'s Gambit';
+      if (seq.startsWith('e2e4 c7c5')) return 'Sicilian Defense';
+      if (seq.startsWith('e2e4 e7e6')) return 'French Defense';
+      if (seq.startsWith('e2e4 c7c6')) return 'Caro-Kann';
+      if (seq.startsWith('e2e4 d7d5')) return 'Scandinavian';
+      if (seq.startsWith('d2d4 d7d5 c2c4')) return 'Queen\'s Gambit';
+      if (seq.startsWith('d2d4 g8f6 c2c4 g7g6')) return 'King\'s Indian';
+      if (seq.startsWith('d2d4 d7d5 c1f4') ||
+          seq.startsWith('d2d4 g8f6 c1f4')) {
+        return 'London System';
+      }
+      if (seq.startsWith('c2c4')) return 'English Opening';
+      if (seq.startsWith('g1f3')) return 'Réti Opening';
+      if (seq.startsWith('e2e4')) return 'King\'s Pawn';
+      if (seq.startsWith('d2d4')) return 'Queen\'s Pawn';
+    }
+    var nonPawnPts = 0;
+    for (final p in board) {
+      if (p == null ||
+          p.type == ChessPieceType.king ||
+          p.type == ChessPieceType.pawn) {
+        continue;
+      }
+      nonPawnPts += p.type.materialValue ~/ 100;
+    }
+    if (nonPawnPts <= 26) return '👑 Endgame';
+    if (moveHistory.length < 8) return '⚡ Opening';
+    return '⚔️ Middlegame';
   }
 
   bool _hasInsufficientMatingMaterialFor(ChessColor color) {
@@ -1518,10 +1681,80 @@ class ChessEngine {
     20,
   ];
 
+  static const List<int> _kingEndPst = [
+    -50,
+    -30,
+    -30,
+    -30,
+    -30,
+    -30,
+    -30,
+    -50,
+    -30,
+    -15,
+    0,
+    0,
+    0,
+    0,
+    -15,
+    -30,
+    -30,
+    -5,
+    20,
+    30,
+    30,
+    20,
+    -5,
+    -30,
+    -30,
+    -5,
+    30,
+    45,
+    45,
+    30,
+    -5,
+    -30,
+    -30,
+    -5,
+    30,
+    45,
+    45,
+    30,
+    -5,
+    -30,
+    -30,
+    -5,
+    20,
+    30,
+    30,
+    20,
+    -5,
+    -30,
+    -30,
+    -15,
+    0,
+    0,
+    0,
+    0,
+    -15,
+    -30,
+    -50,
+    -30,
+    -20,
+    -20,
+    -20,
+    -20,
+    -30,
+    -50,
+  ];
+
   /// Heuristic centipawn evaluation (positive favors White, negative favors Black).
   int evaluateCentipawns() {
     if (status == ChessGameStatus.checkmate) {
       return winner == ChessColor.white ? 100000 : -100000;
+    }
+    if (status == ChessGameStatus.hillConquered) {
+      return winner == ChessColor.white ? 98000 : -98000;
     }
     if (status == ChessGameStatus.stalemate ||
         status == ChessGameStatus.insufficientMaterial ||
@@ -1531,27 +1764,168 @@ class ChessEngine {
     }
 
     var score = 0;
+    var nonPawnMaterial = 0;
+    var whiteBishops = 0;
+    var blackBishops = 0;
+    var whiteKingSq = -1;
+    var blackKingSq = -1;
+    var whiteMatOnly = 0;
+    var blackMatOnly = 0;
+
+    final whitePawnsByFile = List<int>.filled(8, 0);
+    final blackPawnsByFile = List<int>.filled(8, 0);
+    final whitePawnMinRow = List<int>.filled(8, 8);
+    final blackPawnMaxRow = List<int>.filled(8, -1);
+
     for (var sq = 0; sq < 64; sq++) {
       final p = board[sq];
       if (p == null) continue;
-      final pstIdx = p.color == ChessColor.white
-          ? sq
-          : squareOf(7 - rowOf(sq), colOf(sq));
-      final pstBonus = switch (p.type) {
-        ChessPieceType.pawn => _pawnPst[pstIdx],
-        ChessPieceType.knight => _knightPst[pstIdx],
-        ChessPieceType.bishop => _bishopPst[pstIdx],
-        ChessPieceType.rook => _rookPst[pstIdx],
-        ChessPieceType.queen => _queenPst[pstIdx],
-        ChessPieceType.king => _kingMidPst[pstIdx],
-      };
+      final r = rowOf(sq);
+      final c = colOf(sq);
+      final isWhite = p.color == ChessColor.white;
+      if (p.type == ChessPieceType.king) {
+        if (isWhite) {
+          whiteKingSq = sq;
+        } else {
+          blackKingSq = sq;
+        }
+        continue;
+      }
+      if (p.type == ChessPieceType.pawn) {
+        if (isWhite) {
+          whitePawnsByFile[c]++;
+          if (r < whitePawnMinRow[c]) whitePawnMinRow[c] = r;
+        } else {
+          blackPawnsByFile[c]++;
+          if (r > blackPawnMaxRow[c]) blackPawnMaxRow[c] = r;
+        }
+      } else {
+        nonPawnMaterial += p.type.materialValue;
+        if (p.type == ChessPieceType.bishop) {
+          if (isWhite) {
+            whiteBishops++;
+          } else {
+            blackBishops++;
+          }
+        }
+      }
+      if (isWhite) {
+        whiteMatOnly += p.type.materialValue;
+      } else {
+        blackMatOnly += p.type.materialValue;
+      }
+    }
+
+    // Endgame phase factor: 0.0 = full opening, 1.0 = pure king+pawn endgame.
+    final endgameRatio = (1.0 - (nonPawnMaterial / 5200.0)).clamp(0.0, 1.0);
+
+    for (var sq = 0; sq < 64; sq++) {
+      final p = board[sq];
+      if (p == null) continue;
+      final r = rowOf(sq);
+      final c = colOf(sq);
+      final isWhite = p.color == ChessColor.white;
+      final pstIdx = isWhite ? sq : squareOf(7 - r, c);
+      int pstBonus;
+      switch (p.type) {
+        case ChessPieceType.pawn:
+          pstBonus = _pawnPst[pstIdx];
+          // Passed pawn bonus by rank advancement.
+          var isPassed = true;
+          for (var fc = math.max(0, c - 1); fc <= math.min(7, c + 1); fc++) {
+            if (isWhite) {
+              if (blackPawnMaxRow[fc] > -1 && blackPawnMaxRow[fc] < r) {
+                isPassed = false;
+                break;
+              }
+            } else {
+              if (whitePawnMinRow[fc] < 8 && whitePawnMinRow[fc] > r) {
+                isPassed = false;
+                break;
+              }
+            }
+          }
+          if (isPassed) {
+            final rankAdv = isWhite ? (6 - r) : (r - 1);
+            pstBonus += const [0, 8, 16, 30, 52, 85, 130][rankAdv.clamp(0, 6)];
+          }
+        case ChessPieceType.knight:
+          pstBonus = _knightPst[pstIdx];
+        case ChessPieceType.bishop:
+          pstBonus = _bishopPst[pstIdx];
+        case ChessPieceType.rook:
+          pstBonus = _rookPst[pstIdx];
+          final ownPawns = isWhite ? whitePawnsByFile[c] : blackPawnsByFile[c];
+          final oppPawns = isWhite ? blackPawnsByFile[c] : whitePawnsByFile[c];
+          if (ownPawns == 0) {
+            pstBonus += oppPawns == 0 ? 22 : 12;
+          }
+          final onSeventh = isWhite ? r == 1 : r == 6;
+          if (onSeventh) pstBonus += 20;
+        case ChessPieceType.queen:
+          pstBonus = _queenPst[pstIdx];
+        case ChessPieceType.king:
+          pstBonus =
+              (_kingMidPst[pstIdx] * (1.0 - endgameRatio) +
+                      _kingEndPst[pstIdx] * endgameRatio)
+                  .round();
+      }
       final val = p.type.materialValue + pstBonus;
-      score += p.color == ChessColor.white ? val : -val;
+      score += isWhite ? val : -val;
+    }
+
+    // Bishop pair & doubled pawn structure.
+    if (whiteBishops >= 2) score += 35;
+    if (blackBishops >= 2) score -= 35;
+    for (var c = 0; c < 8; c++) {
+      if (whitePawnsByFile[c] > 1) score -= 14 * (whitePawnsByFile[c] - 1);
+      if (blackPawnsByFile[c] > 1) score += 14 * (blackPawnsByFile[c] - 1);
+    }
+
+    // Endgame mop-up when winning clearly: drive losing king to edge & close gap.
+    if (whiteKingSq != -1 && blackKingSq != -1) {
+      final matDiff = whiteMatOnly - blackMatOnly;
+      if (matDiff >= 300 && blackMatOnly <= 1300) {
+        final br = rowOf(blackKingSq);
+        final bc = colOf(blackKingSq);
+        final edgeDist = math.max((br - 3.5).abs(), (bc - 3.5).abs());
+        final kingGap =
+            (rowOf(whiteKingSq) - br).abs() + (colOf(whiteKingSq) - bc).abs();
+        score += (edgeDist * 18 + (14 - kingGap) * 7).round();
+      } else if (matDiff <= -300 && whiteMatOnly <= 1300) {
+        final wr = rowOf(whiteKingSq);
+        final wc = colOf(whiteKingSq);
+        final edgeDist = math.max((wr - 3.5).abs(), (wc - 3.5).abs());
+        final kingGap =
+            (rowOf(blackKingSq) - wr).abs() + (colOf(blackKingSq) - wc).abs();
+        score -= (edgeDist * 18 + (14 - kingGap) * 7).round();
+      }
+
+      // King of the Hill objective bonus.
+      if (variant == ChessVariant.kingOfTheHill) {
+        if (hillSquares.contains(whiteKingSq)) return 90000;
+        if (hillSquares.contains(blackKingSq)) return -90000;
+        final wDist = _chebyshevDistToHill(whiteKingSq);
+        final bDist = _chebyshevDistToHill(blackKingSq);
+        score += (3 - wDist) * 45;
+        score -= (3 - bDist) * 45;
+      }
     }
 
     if (isInCheck(ChessColor.white)) score -= 24;
     if (isInCheck(ChessColor.black)) score += 24;
     return score;
+  }
+
+  static int _chebyshevDistToHill(int sq) {
+    final r = rowOf(sq);
+    final c = colOf(sq);
+    var best = 8;
+    for (final h in hillSquares) {
+      final d = math.max((r - rowOf(h)).abs(), (c - colOf(h)).abs());
+      if (d < best) best = d;
+    }
+    return best;
   }
 }
 
@@ -1559,7 +1933,7 @@ class ChessEngine {
 // Levels, Time Controls, Board Themes, Tactics Puzzles & Local Persistence
 // ---------------------------------------------------------------------------
 
-/// One of 6 progressive Neon AI opponents.
+/// One of 7 progressive Neon AI opponents.
 class ChessLevel {
   const ChessLevel({
     required this.number,
@@ -1570,6 +1944,7 @@ class ChessLevel {
     required this.accentColor,
     required this.boardThemeId,
     required this.searchDepth,
+    this.quiescenceDepth = 0,
     required this.maxNodes,
     required this.randomnessCp,
     required this.blunderChance,
@@ -1584,13 +1959,14 @@ class ChessLevel {
   final Color accentColor;
   final String boardThemeId;
   final int searchDepth;
+  final int quiescenceDepth;
   final int maxNodes;
   final int randomnessCp;
   final double blunderChance;
   final String taunt;
 }
 
-/// Catalog of 6 progressive Neon Chess AI levels.
+/// Catalog of 7 progressive Neon Chess AI levels.
 abstract final class ChessLevels {
   static const List<ChessLevel> all = [
     ChessLevel(
@@ -1602,6 +1978,7 @@ abstract final class ChessLevels {
       accentColor: VibeColors.acidLime,
       boardThemeId: 'emerald_royale',
       searchDepth: 1,
+      quiescenceDepth: 0,
       maxNodes: 800,
       randomnessCp: 160,
       blunderChance: 0.30,
@@ -1616,6 +1993,7 @@ abstract final class ChessLevels {
       accentColor: VibeColors.electricCyan,
       boardThemeId: 'midnight_cyber',
       searchDepth: 1,
+      quiescenceDepth: 0,
       maxNodes: 1500,
       randomnessCp: 85,
       blunderChance: 0.14,
@@ -1630,6 +2008,7 @@ abstract final class ChessLevels {
       accentColor: VibeColors.hotMagenta,
       boardThemeId: 'synthwave_neon',
       searchDepth: 2,
+      quiescenceDepth: 0,
       maxNodes: 4000,
       randomnessCp: 42,
       blunderChance: 0.05,
@@ -1644,6 +2023,7 @@ abstract final class ChessLevels {
       accentColor: VibeColors.warmGold,
       boardThemeId: 'obsidian_gold',
       searchDepth: 2,
+      quiescenceDepth: 0,
       maxNodes: 8000,
       randomnessCp: 22,
       blunderChance: 0.02,
@@ -1658,7 +2038,8 @@ abstract final class ChessLevels {
       accentColor: VibeColors.comingSoonViolet,
       boardThemeId: 'synthwave_neon',
       searchDepth: 3,
-      maxNodes: 12000,
+      quiescenceDepth: 2,
+      maxNodes: 14000,
       randomnessCp: 10,
       blunderChance: 0.0,
       taunt: '🎧 CyberQueen sees 3 moves deep.',
@@ -1672,10 +2053,26 @@ abstract final class ChessLevels {
       accentColor: VibeColors.neonOrange,
       boardThemeId: 'obsidian_gold',
       searchDepth: 3,
-      maxNodes: 20000,
+      quiescenceDepth: 2,
+      maxNodes: 22000,
       randomnessCp: 0,
       blunderChance: 0.0,
       taunt: '👑 Bring your sharpest endgame!',
+    ),
+    ChessLevel(
+      number: 7,
+      name: 'Apex Overlord',
+      title: 'APEX BOSS',
+      eloLabel: '~2450 Elo',
+      avatarId: 'volt_ghost',
+      accentColor: Color(0xFFFF1744),
+      boardThemeId: 'crimson_apex',
+      searchDepth: 4,
+      quiescenceDepth: 4,
+      maxNodes: 36000,
+      randomnessCp: 0,
+      blunderChance: 0.0,
+      taunt: '💀 Every inaccuracy will be punished.',
     ),
   ];
 
@@ -1764,7 +2161,7 @@ class ChessBoardTheme {
   final Color highlightColor;
 }
 
-/// Four switchable neon chessboard colorways.
+/// Five switchable neon chessboard colorways.
 abstract final class ChessBoardThemes {
   static const List<ChessBoardTheme> all = [
     ChessBoardTheme(
@@ -1797,6 +2194,14 @@ abstract final class ChessBoardThemes {
       lightSquare: Color(0xFF3E3323),
       darkSquare: Color(0xFF1A1610),
       borderColor: VibeColors.neonOrange,
+      highlightColor: VibeColors.warmGold,
+    ),
+    ChessBoardTheme(
+      id: 'crimson_apex',
+      name: 'Crimson Apex',
+      lightSquare: Color(0xFF4A2030),
+      darkSquare: Color(0xFF1B0D16),
+      borderColor: Color(0xFFFF1744),
       highlightColor: VibeColors.warmGold,
     ),
   ];
@@ -1968,7 +2373,8 @@ abstract final class ChessLevelProgress {
 // Fast Alpha-Beta Chess AI & Hint Engine
 // ---------------------------------------------------------------------------
 
-/// Alpha-beta search AI with MVV-LVA move ordering and node-budget safety.
+/// Alpha-beta search AI with iterative deepening, quiescence search,
+/// MVV-LVA move ordering, and node-budget safety.
 abstract final class ChessAi {
   static ChessMove? pickBestMove(
     ChessEngine engine,
@@ -1981,19 +2387,27 @@ abstract final class ChessAi {
     final clone = engine.clone();
     final isMaximizing = clone.sideToMove == ChessColor.white;
 
-    // Immediate Mate-in-1 detection for Level 3+.
+    // Immediate Mate-in-1 (or King of the Hill win) detection for Level 3+.
     if (level.number >= 3) {
       for (final move in legal) {
         final snap = clone._applyRawMove(move);
+        final movingColor = clone.sideToMove.opposite;
+        final hillWin =
+            clone.variant == ChessVariant.kingOfTheHill &&
+            ChessEngine.hillSquares.contains(clone.findKing(movingColor));
         final mate =
-            clone.legalMoves().isEmpty && clone.isInCheck(clone.sideToMove);
+            !hillWin &&
+            clone.legalMoves().isEmpty &&
+            clone.isInCheck(clone.sideToMove);
         clone._revertRawMove(snap);
-        if (mate) return move;
+        if (hillWin || mate) return move;
       }
     }
 
-    // Small opening book for Grandmaster Nova (ply 0–2).
-    if (level.number >= 6 && engine.moveHistory.length <= 2) {
+    // Expanded principled opening book for classic Chess (Level 5+, ply 0–4).
+    if (engine.variant == ChessVariant.classic &&
+        level.number >= 5 &&
+        engine.moveHistory.length <= 4) {
       final book = _openingBookMove(engine, legal, rng);
       if (book != null) return book;
     }
@@ -2005,32 +2419,71 @@ abstract final class ChessAi {
 
     var nodesVisited = 0;
     final maxNodes = level.maxNodes;
-    final ordered = _orderMoves(clone, legal);
-    final scored = <({ChessMove move, int score})>[];
+    bool outOfNodes() => ++nodesVisited >= maxNodes;
 
-    for (final move in ordered) {
-      final snap = clone._applyRawMove(move);
-      final score = _alphaBeta(
-        clone,
-        level.searchDepth - 1,
-        -200000,
-        200000,
-        !isMaximizing,
-        () => ++nodesVisited >= maxNodes,
-      );
-      clone._revertRawMove(snap);
-      final noise = level.randomnessCp > 0
-          ? rng.nextInt(level.randomnessCp * 2 + 1) - level.randomnessCp
-          : 0;
-      scored.add((move: move, score: score + noise));
+    final qMax = level.quiescenceDepth;
+    var ordered = _orderMoves(clone, legal);
+    List<({ChessMove move, int score})> bestIteration = [];
+
+    final startDepth = level.searchDepth >= 3 ? 1 : level.searchDepth;
+    for (var depth = startDepth; depth <= level.searchDepth; depth++) {
+      final iterScores = <({ChessMove move, int score})>[];
+      var aborted = false;
+      var alpha = -200000;
+      var beta = 200000;
+
+      for (final move in ordered) {
+        final snap = clone._applyRawMove(move);
+        final movingColor = clone.sideToMove.opposite;
+        int score;
+        if (clone.variant == ChessVariant.kingOfTheHill &&
+            ChessEngine.hillSquares.contains(clone.findKing(movingColor))) {
+          score = movingColor == ChessColor.white
+              ? 96000 + depth
+              : -96000 - depth;
+        } else {
+          score = _alphaBeta(
+            clone,
+            depth - 1,
+            alpha,
+            beta,
+            !isMaximizing,
+            qMax,
+            outOfNodes,
+          );
+        }
+        clone._revertRawMove(snap);
+
+        if (nodesVisited >= maxNodes && bestIteration.isNotEmpty) {
+          aborted = true;
+          break;
+        }
+
+        final noise = (depth == level.searchDepth && level.randomnessCp > 0)
+            ? rng.nextInt(level.randomnessCp * 2 + 1) - level.randomnessCp
+            : 0;
+        iterScores.add((move: move, score: score + noise));
+        if (isMaximizing) {
+          if (score > alpha) alpha = score;
+        } else {
+          if (score < beta) beta = score;
+        }
+      }
+
+      if (!aborted && iterScores.isNotEmpty) {
+        iterScores.sort(
+          (a, b) => isMaximizing
+              ? b.score.compareTo(a.score)
+              : a.score.compareTo(b.score),
+        );
+        bestIteration = iterScores;
+        // Re-order next depth by PV score for dramatic alpha-beta cutoffs.
+        ordered = [for (final e in iterScores) e.move];
+      }
+      if (aborted || nodesVisited >= maxNodes) break;
     }
 
-    scored.sort(
-      (a, b) => isMaximizing
-          ? b.score.compareTo(a.score)
-          : a.score.compareTo(b.score),
-    );
-    return scored.first.move;
+    return bestIteration.isNotEmpty ? bestIteration.first.move : legal.first;
   }
 
   /// Suggests a strong tactical move with a brief explanation.
@@ -2040,7 +2493,7 @@ abstract final class ChessAi {
     final move = pickBestMove(
       engine,
       const ChessLevel(
-        number: 4,
+        number: 5,
         name: 'Hint',
         title: 'HINT',
         eloLabel: '',
@@ -2048,7 +2501,8 @@ abstract final class ChessAi {
         accentColor: VibeColors.warmGold,
         boardThemeId: 'midnight_cyber',
         searchDepth: 2,
-        maxNodes: 5000,
+        quiescenceDepth: 2,
+        maxNodes: 6000,
         randomnessCp: 0,
         blunderChance: 0,
         taunt: '',
@@ -2058,21 +2512,27 @@ abstract final class ChessAi {
 
     final clone = engine.clone();
     final snap = clone._applyRawMove(move);
+    final movingColor = clone.sideToMove.opposite;
+    final hillWin =
+        clone.variant == ChessVariant.kingOfTheHill &&
+        ChessEngine.hillSquares.contains(clone.findKing(movingColor));
     final givesCheck = clone.isInCheck(clone.sideToMove);
     final givesMate = givesCheck && clone.legalMoves().isEmpty;
     clone._revertRawMove(snap);
 
-    final reason = givesMate
-        ? 'Checkmate in 1!'
-        : (givesCheck
-              ? 'Forces check!'
-              : (move.promotion != null
-                    ? 'Promotes pawn!'
-                    : (move.isCastleKingside || move.isCastleQueenside
-                          ? 'Castles to safety!'
-                          : (move.captured != null
-                                ? 'Wins ${move.captured!.type.name}!'
-                                : 'Strongest positional play'))));
+    final reason = hillWin
+        ? 'Claims the Hill!'
+        : (givesMate
+              ? 'Checkmate in 1!'
+              : (givesCheck
+                    ? 'Forces check!'
+                    : (move.promotion != null
+                          ? 'Promotes pawn!'
+                          : (move.isCastleKingside || move.isCastleQueenside
+                                ? 'Castles to safety!'
+                                : (move.captured != null
+                                      ? 'Wins ${move.captured!.type.name}!'
+                                      : 'Strongest positional play')))));
     return (move: move, reason: reason);
   }
 
@@ -2081,21 +2541,34 @@ abstract final class ChessAi {
     List<ChessMove> legal,
     math.Random rng,
   ) {
-    final candidates = <String>[];
-    if (engine.moveHistory.isEmpty) {
-      candidates.addAll(['e2e4', 'd2d4', 'c2c4', 'g1f3']);
-    } else if (engine.moveHistory.length == 1) {
-      final first = engine.moveHistory.first;
-      final coord =
-          '${ChessEngine.algebraic(first.from)}${ChessEngine.algebraic(first.to)}';
-      if (coord == 'e2e4') {
-        candidates.addAll(['c7c5', 'e7e5', 'e7e6']);
-      } else if (coord == 'd2d4') {
-        candidates.addAll(['d7d5', 'g8f6']);
-      } else {
-        candidates.addAll(['e7e5', 'd7d5', 'g8f6']);
-      }
-    }
+    final seq = engine.moveHistory
+        .map(
+          (m) =>
+              '${ChessEngine.algebraic(m.from)}${ChessEngine.algebraic(m.to)}',
+        )
+        .join(' ');
+    final candidates = switch (seq) {
+      '' => const ['e2e4', 'd2d4', 'c2c4', 'g1f3'],
+      'e2e4' => const ['c7c5', 'e7e5', 'e7e6', 'c7c6'],
+      'd2d4' => const ['d7d5', 'g8f6'],
+      'c2c4' || 'g1f3' => const ['e7e5', 'd7d5', 'g8f6'],
+      'e2e4 e7e5' => const ['g1f3', 'f1c4'],
+      'e2e4 e7e5 g1f3' => const ['b8c6', 'g8f6'],
+      'e2e4 e7e5 g1f3 b8c6' => const ['f1b5', 'f1c4', 'd2d4'],
+      'e2e4 e7e5 g1f3 b8c6 f1b5' => const ['a7a6', 'g8f6'],
+      'e2e4 e7e5 g1f3 b8c6 f1c4' => const ['f8c5', 'g8f6'],
+      'e2e4 c7c5' => const ['g1f3', 'b1c3'],
+      'e2e4 c7c5 g1f3' => const ['d7d6', 'b8c6', 'e7e6'],
+      'e2e4 c7c5 g1f3 d7d6' || 'e2e4 c7c5 g1f3 b8c6' => const ['d2d4'],
+      'e2e4 e7e6' || 'e2e4 c7c6' => const ['d2d4'],
+      'e2e4 e7e6 d2d4' || 'e2e4 c7c6 d2d4' => const ['d7d5'],
+      'd2d4 d7d5' => const ['c2c4', 'c1f4', 'g1f3'],
+      'd2d4 d7d5 c2c4' => const ['e7e6', 'c7c6'],
+      'd2d4 g8f6' => const ['c2c4', 'c1f4', 'g1f3'],
+      'd2d4 g8f6 c2c4' => const ['e7e6', 'g7g6'],
+      _ => const <String>[],
+    };
+    if (candidates.isEmpty) return null;
     final matched = <ChessMove>[];
     for (final c in candidates) {
       final f = ChessEngine.fromAlgebraic(c.substring(0, 2));
@@ -2113,9 +2586,24 @@ abstract final class ChessAi {
     int alpha,
     int beta,
     bool maximizing,
+    int qMax,
     bool Function() outOfNodes,
   ) {
     if (outOfNodes()) return engine.evaluateCentipawns();
+
+    if (engine.variant == ChessVariant.kingOfTheHill) {
+      final prevMover = engine.sideToMove.opposite;
+      if (ChessEngine.hillSquares.contains(engine.findKing(prevMover))) {
+        return prevMover == ChessColor.white ? 96000 + depth : -96000 - depth;
+      }
+    }
+
+    if (depth <= 0) {
+      if (qMax > 0) {
+        return _quiesce(engine, qMax, alpha, beta, maximizing, outOfNodes);
+      }
+      return engine.evaluateCentipawns();
+    }
 
     final moves = engine.legalMoves();
     if (moves.isEmpty) {
@@ -2123,9 +2611,6 @@ abstract final class ChessAi {
         return maximizing ? -95000 - depth : 95000 + depth;
       }
       return 0;
-    }
-    if (depth <= 0) {
-      return engine.evaluateCentipawns();
     }
 
     final ordered = _orderMoves(engine, moves);
@@ -2139,6 +2624,7 @@ abstract final class ChessAi {
           alpha,
           beta,
           false,
+          qMax,
           outOfNodes,
         );
         engine._revertRawMove(snap);
@@ -2157,6 +2643,7 @@ abstract final class ChessAi {
           alpha,
           beta,
           true,
+          qMax,
           outOfNodes,
         );
         engine._revertRawMove(snap);
@@ -2165,6 +2652,112 @@ abstract final class ChessAi {
         if (beta <= alpha) break;
       }
       return best;
+    }
+  }
+
+  /// Quiescence search resolves captures, en passant, and promotions at the
+  /// horizon to prevent blundering pieces onto defended squares.
+  static int _quiesce(
+    ChessEngine engine,
+    int qDepth,
+    int alpha,
+    int beta,
+    bool maximizing,
+    bool Function() outOfNodes,
+  ) {
+    if (outOfNodes() || qDepth <= 0) return engine.evaluateCentipawns();
+
+    final inCheck = engine.isInCheck(engine.sideToMove);
+    if (inCheck) {
+      final evasions = engine.legalMoves();
+      if (evasions.isEmpty) {
+        return maximizing ? -95000 : 95000;
+      }
+      final ordered = _orderMoves(engine, evasions);
+      if (maximizing) {
+        var best = -200000;
+        for (final m in ordered) {
+          final snap = engine._applyRawMove(m);
+          final score = _quiesce(
+            engine,
+            qDepth - 1,
+            alpha,
+            beta,
+            false,
+            outOfNodes,
+          );
+          engine._revertRawMove(snap);
+          if (score > best) best = score;
+          if (score > alpha) alpha = score;
+          if (beta <= alpha) break;
+        }
+        return best;
+      } else {
+        var best = 200000;
+        for (final m in ordered) {
+          final snap = engine._applyRawMove(m);
+          final score = _quiesce(
+            engine,
+            qDepth - 1,
+            alpha,
+            beta,
+            true,
+            outOfNodes,
+          );
+          engine._revertRawMove(snap);
+          if (score < best) best = score;
+          if (score < beta) beta = score;
+          if (beta <= alpha) break;
+        }
+        return best;
+      }
+    }
+
+    final standPat = engine.evaluateCentipawns();
+    if (maximizing) {
+      if (standPat >= beta) return beta;
+      if (standPat > alpha) alpha = standPat;
+    } else {
+      if (standPat <= alpha) return alpha;
+      if (standPat < beta) beta = standPat;
+    }
+
+    final tactical = engine.legalTacticalMoves();
+    if (tactical.isEmpty) return standPat;
+
+    final ordered = _orderMoves(engine, tactical);
+    if (maximizing) {
+      for (final m in ordered) {
+        final snap = engine._applyRawMove(m);
+        final score = _quiesce(
+          engine,
+          qDepth - 1,
+          alpha,
+          beta,
+          false,
+          outOfNodes,
+        );
+        engine._revertRawMove(snap);
+        if (score >= beta) return beta;
+        if (score > alpha) alpha = score;
+      }
+      return alpha;
+    } else {
+      for (final m in ordered) {
+        final snap = engine._applyRawMove(m);
+        final score = _quiesce(
+          engine,
+          qDepth - 1,
+          alpha,
+          beta,
+          true,
+          outOfNodes,
+        );
+        engine._revertRawMove(snap);
+        if (score <= alpha) return alpha;
+        if (score < beta) beta = score;
+      }
+      return beta;
     }
   }
 
@@ -2184,9 +2777,16 @@ abstract final class ChessAi {
     if (m.captured != null) {
       final attackerVal = engine.board[m.from]?.type.materialValue ?? 100;
       p += 10000 + m.captured!.type.materialValue * 10 - attackerVal;
+    } else if (m.isEnPassant) {
+      p += 10900;
     }
     if (m.promotion != null) p += 9000 + m.promotion!.materialValue;
-    if (m.isCastleKingside || m.isCastleQueenside) p += 300;
+    if (m.isCastleKingside || m.isCastleQueenside) p += 320;
+    if (engine.variant == ChessVariant.kingOfTheHill &&
+        engine.board[m.from]?.type == ChessPieceType.king &&
+        ChessEngine.hillSquares.contains(m.to)) {
+      p += 50000;
+    }
     final tr = ChessEngine.rowOf(m.to);
     final tc = ChessEngine.colOf(m.to);
     if (tr >= 2 && tr <= 5 && tc >= 2 && tc <= 5) p += 35;
@@ -2198,7 +2798,7 @@ abstract final class ChessAi {
 // Public VibeDeck Game Entrypoint
 // ---------------------------------------------------------------------------
 
-/// Self-contained Chess game module (6 AI levels, optional timers, tactics).
+/// Self-contained Chess game module (7 AI levels, variants, optional timers, tactics).
 abstract final class ChessGame {
   static const String gameId = 'chess';
   static const Color accentColor = VibeColors.neonOrange;
@@ -2207,15 +2807,15 @@ abstract final class ChessGame {
     return VibeGameDefinition(
       id: gameId,
       title: 'Chess',
-      tagline: '6 AI Levels • Optional Timers & Tactics Puzzles!',
+      tagline: '7 AI Levels • Variants, Timers & Cyber-Arena Board!',
       accentColor: accentColor,
       icon: Icons.castle_rounded,
       isLocked: false,
       playerCountLabel: '1–2 Players',
       rulesSummary:
-          'Classic 8×8 Chess with castling, en passant, promotions, 6 '
-          'progressive Neon AI levels, optional Bullet/Blitz/Rapid clocks, '
-          '6 Mate-in-1 puzzles, and local 2-player Pass & Play.',
+          'Dynamic 8×8 Cyber-Arena Chess with Classic, King of the Hill & '
+          'Freestyle variants, 7 progressive Neon AI levels (up to Apex Overlord), '
+          'zero-miss tap/drag + premoves, optional clocks, and 6 Mate-in-1 puzzles.',
       onOpen: onOpen,
     );
   }
@@ -2233,7 +2833,7 @@ abstract final class ChessGame {
 }
 
 // ---------------------------------------------------------------------------
-// Chess Mode Selector Screen (Timer, 6 Levels, Puzzles, Pass & Play)
+// Chess Mode Selector Screen (Variants, Timer, 7 Levels, Puzzles, Pass & Play)
 // ---------------------------------------------------------------------------
 
 enum _SideChoice { white, black, random }
@@ -2250,6 +2850,7 @@ class ChessModeSelectorScreen extends StatefulWidget {
 
 class _ChessModeSelectorScreenState extends State<ChessModeSelectorScreen> {
   String _selectedTimerId = ChessTimeControls.untimed.id;
+  ChessVariant _selectedVariant = ChessVariant.classic;
   int _selectedLevelNumber = 1;
   _SideChoice _sideChoice = _SideChoice.white;
   bool _autoFlipPassAndPlay = true;
@@ -2302,6 +2903,7 @@ class _ChessModeSelectorScreenState extends State<ChessModeSelectorScreen> {
           level: level,
           humanColor: humanColor,
           timeControl: timer,
+          variant: _selectedVariant,
         ),
       ),
     );
@@ -2323,6 +2925,7 @@ class _ChessModeSelectorScreenState extends State<ChessModeSelectorScreen> {
           whiteName: wName,
           blackName: bName,
           timeControl: timer,
+          variant: _selectedVariant,
           autoFlip: _autoFlipPassAndPlay,
         ),
       ),
@@ -2351,6 +2954,8 @@ class _ChessModeSelectorScreenState extends State<ChessModeSelectorScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                 children: [
+                  _buildVariantCard(),
+                  const SizedBox(height: 16),
                   _buildTimerCard(selectedTimer),
                   const SizedBox(height: 16),
                   _buildAiLevelsCard(selectedLevel),
@@ -2363,6 +2968,86 @@ class _ChessModeSelectorScreenState extends State<ChessModeSelectorScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildVariantCard() {
+    return CartoonCard(
+      borderColor: VibeColors.acidLime,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Icon(
+                Icons.auto_awesome_rounded,
+                color: VibeColors.acidLime,
+              ),
+              const Text(
+                'Game Style',
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+              ),
+              NeonBadge(
+                label: _selectedVariant.shortLabel,
+                color: VibeColors.acidLime,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _selectedVariant.description,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: VibeColors.textMuted,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: ChessVariant.values.map((v) {
+              final selected = v == _selectedVariant;
+              return GestureDetector(
+                key: ValueKey('chess_variant_${v.name}'),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _selectedVariant = v);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected ? VibeColors.acidLime : VibeColors.bgDeep,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: selected
+                          ? VibeColors.borderDark
+                          : VibeColors.surfaceLight,
+                      width: 2.2,
+                    ),
+                  ),
+                  child: Text(
+                    v.label,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: selected
+                          ? VibeColors.bgDeep
+                          : VibeColors.textPrimary,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
       ),
     );
   }
@@ -2448,6 +3133,7 @@ class _ChessModeSelectorScreenState extends State<ChessModeSelectorScreen> {
 
   Widget _buildAiLevelsCard(ChessLevel selectedLevel) {
     final totalStars = _levelStars.values.fold<int>(0, (s, v) => s + v);
+    final maxStars = ChessLevels.all.length * 3;
     return CartoonCard(
       borderColor: VibeColors.neonOrange,
       glow: true,
@@ -2468,13 +3154,16 @@ class _ChessModeSelectorScreenState extends State<ChessModeSelectorScreen> {
                 'Solo vs Neon AI Levels',
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
               ),
-              NeonBadge(label: '★ $totalStars/18', color: VibeColors.warmGold),
+              NeonBadge(
+                label: '★ $totalStars/$maxStars',
+                color: VibeColors.warmGold,
+              ),
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Climb 6 progressive AI opponents (offline — separate from online Party Room stats).',
-            style: TextStyle(
+          Text(
+            'Climb ${ChessLevels.all.length} progressive AI opponents up to Apex Overlord (offline — separate from online Party Room stats).',
+            style: const TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
               color: VibeColors.textMuted,
@@ -3031,7 +3720,340 @@ class _NeonChessPiecePainter extends CustomPainter {
 }
 
 // ---------------------------------------------------------------------------
-// Interactive 8×8 Chess Board Screen
+// 3D Cyber-Arena Table & Dynamic Combat FX Painters
+// ---------------------------------------------------------------------------
+
+class _ChessArenaTablePainter extends CustomPainter {
+  const _ChessArenaTablePainter({
+    required this.accentColor,
+    required this.isFlipped,
+    required this.railThickness,
+  });
+
+  final Color accentColor;
+  final bool isFlipped;
+  final double railThickness;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final outer = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      const Radius.circular(16),
+    );
+
+    // Hard offset 2D cartoon table shadow + subtle neon perimeter bloom.
+    canvas.drawRRect(
+      outer.shift(const Offset(0, 5)),
+      Paint()..color = VibeColors.borderDark,
+    );
+
+    // Metallic chamfered bezel base.
+    final bezelPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF1F2640), Color(0xFF101324), Color(0xFF192038)],
+      ).createShader(Offset.zero & size);
+    canvas.drawRRect(outer, bezelPaint);
+
+    // Subtle inlaid circuitry lines along the outer rail.
+    final circuitPaint = Paint()
+      ..color = accentColor.withValues(alpha: 0.25)
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+    final innerCircuit = Rect.fromLTWH(
+      railThickness * 0.45,
+      railThickness * 0.45,
+      size.width - railThickness * 0.9,
+      size.height - railThickness * 0.9,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(innerCircuit, const Radius.circular(10)),
+      circuitPaint,
+    );
+
+    // Outer turn-reactive neon border.
+    canvas.drawRRect(
+      outer.deflate(1.5),
+      Paint()
+        ..color = accentColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3,
+    );
+
+    // Four glowing corner energy nodes.
+    final nodePaint = Paint()..color = accentColor;
+    final nodeCore = Paint()..color = VibeColors.textPrimary;
+    const nodeOffset = 7.5;
+    for (final pt in [
+      Offset(nodeOffset, nodeOffset),
+      Offset(size.width - nodeOffset, nodeOffset),
+      Offset(nodeOffset, size.height - nodeOffset),
+      Offset(size.width - nodeOffset, size.height - nodeOffset),
+    ]) {
+      canvas.drawCircle(pt, 3.2, nodePaint);
+      canvas.drawCircle(pt, 1.1, nodeCore);
+    }
+
+    // Outer crisp A–H & 8–1 coordinate rails.
+    final gridSize = size.width - railThickness * 2;
+    if (gridSize <= 40) return;
+    final sqSize = gridSize / 8.0;
+    final textStyle = TextStyle(
+      fontSize: (railThickness * 0.56).clamp(7.5, 10.5),
+      fontWeight: FontWeight.w900,
+      color: VibeColors.textMuted.withValues(alpha: 0.85),
+    );
+
+    for (var i = 0; i < 8; i++) {
+      final boardCol = isFlipped ? 7 - i : i;
+      final fileChar = String.fromCharCode('A'.codeUnitAt(0) + boardCol);
+      final filePainter = TextPainter(
+        text: TextSpan(text: fileChar, style: textStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final fx = railThickness + (i + 0.5) * sqSize - filePainter.width / 2;
+      filePainter.paint(
+        canvas,
+        Offset(
+          fx,
+          size.height -
+              railThickness +
+              (railThickness - filePainter.height) / 2,
+        ),
+      );
+
+      final boardRow = isFlipped ? 7 - i : i;
+      final rankChar = '${8 - boardRow}';
+      final rankPainter = TextPainter(
+        text: TextSpan(text: rankChar, style: textStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final ry = railThickness + (i + 0.5) * sqSize - rankPainter.height / 2;
+      rankPainter.paint(
+        canvas,
+        Offset((railThickness - rankPainter.width) / 2, ry),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ChessArenaTablePainter oldDelegate) =>
+      oldDelegate.accentColor != accentColor ||
+      oldDelegate.isFlipped != isFlipped ||
+      oldDelegate.railThickness != railThickness;
+}
+
+class _LastMoveArrowPainter extends CustomPainter {
+  const _LastMoveArrowPainter({
+    required this.fromSq,
+    required this.toSq,
+    required this.isFlipped,
+    required this.color,
+  });
+
+  final int fromSq;
+  final int toSq;
+  final bool isFlipped;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sqSize = size.width / 8.0;
+    final fr = isFlipped
+        ? 7 - ChessEngine.rowOf(fromSq)
+        : ChessEngine.rowOf(fromSq);
+    final fc = isFlipped
+        ? 7 - ChessEngine.colOf(fromSq)
+        : ChessEngine.colOf(fromSq);
+    final tr = isFlipped
+        ? 7 - ChessEngine.rowOf(toSq)
+        : ChessEngine.rowOf(toSq);
+    final tc = isFlipped
+        ? 7 - ChessEngine.colOf(toSq)
+        : ChessEngine.colOf(toSq);
+
+    final start = Offset((fc + 0.5) * sqSize, (fr + 0.5) * sqSize);
+    final end = Offset((tc + 0.5) * sqSize, (tr + 0.5) * sqSize);
+    final delta = end - start;
+    final dist = delta.distance;
+    if (dist < 1) return;
+
+    final dir = delta / dist;
+    final shaftEnd = end - dir * (sqSize * 0.24);
+    final shaftStart = start + dir * (sqSize * 0.14);
+
+    final glowPaint = Paint()
+      ..color = color.withValues(alpha: 0.28)
+      ..strokeWidth = sqSize * 0.22
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(shaftStart, shaftEnd, glowPaint);
+
+    final shaftPaint = Paint()
+      ..color = color.withValues(alpha: 0.62)
+      ..strokeWidth = sqSize * 0.10
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(shaftStart, shaftEnd, shaftPaint);
+
+    final perp = Offset(-dir.dy, dir.dx);
+    final headLen = sqSize * 0.28;
+    final headHalfW = sqSize * 0.18;
+    final headBase = end - dir * headLen;
+    final headPath = Path()
+      ..moveTo(end.dx, end.dy)
+      ..lineTo(
+        headBase.dx + perp.dx * headHalfW,
+        headBase.dy + perp.dy * headHalfW,
+      )
+      ..lineTo(
+        headBase.dx - perp.dx * headHalfW,
+        headBase.dy - perp.dy * headHalfW,
+      )
+      ..close();
+    canvas.drawPath(headPath, Paint()..color = color.withValues(alpha: 0.72));
+  }
+
+  @override
+  bool shouldRepaint(covariant _LastMoveArrowPainter oldDelegate) =>
+      oldDelegate.fromSq != fromSq ||
+      oldDelegate.toSq != toSq ||
+      oldDelegate.isFlipped != isFlipped ||
+      oldDelegate.color != color;
+}
+
+class _CaptureReticlePainter extends CustomPainter {
+  const _CaptureReticlePainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final len = size.width * 0.24;
+    const pad = 2.5;
+    final p = Paint()
+      ..color = color
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    // Top-left bracket.
+    canvas.drawLine(Offset(pad, pad + len), Offset(pad, pad), p);
+    canvas.drawLine(Offset(pad, pad), Offset(pad + len, pad), p);
+    // Top-right bracket.
+    canvas.drawLine(
+      Offset(size.width - pad - len, pad),
+      Offset(size.width - pad, pad),
+      p,
+    );
+    canvas.drawLine(
+      Offset(size.width - pad, pad),
+      Offset(size.width - pad, pad + len),
+      p,
+    );
+    // Bottom-left bracket.
+    canvas.drawLine(
+      Offset(pad, size.height - pad - len),
+      Offset(pad, size.height - pad),
+      p,
+    );
+    canvas.drawLine(
+      Offset(pad, size.height - pad),
+      Offset(pad + len, size.height - pad),
+      p,
+    );
+    // Bottom-right bracket.
+    canvas.drawLine(
+      Offset(size.width - pad - len, size.height - pad),
+      Offset(size.width - pad, size.height - pad),
+      p,
+    );
+    canvas.drawLine(
+      Offset(size.width - pad, size.height - pad - len),
+      Offset(size.width - pad, size.height - pad),
+      p,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CaptureReticlePainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+class _CaptureBurstPainter extends CustomPainter {
+  const _CaptureBurstPainter({
+    required this.square,
+    required this.isFlipped,
+    required this.progress,
+    required this.color,
+  });
+
+  final int square;
+  final bool isFlipped;
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sqSize = size.width / 8.0;
+    final vr = isFlipped
+        ? 7 - ChessEngine.rowOf(square)
+        : ChessEngine.rowOf(square);
+    final vc = isFlipped
+        ? 7 - ChessEngine.colOf(square)
+        : ChessEngine.colOf(square);
+    final center = Offset((vc + 0.5) * sqSize, (vr + 0.5) * sqSize);
+    final t = Curves.easeOutCubic.transform(progress.clamp(0.0, 1.0));
+    final alpha = (1.0 - t).clamp(0.0, 1.0);
+
+    // Expanding shockwave ring.
+    final ringR = sqSize * (0.22 + 0.52 * t);
+    canvas.drawCircle(
+      center,
+      ringR,
+      Paint()
+        ..color = color.withValues(alpha: alpha * 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.2 * (1 - t * 0.45),
+    );
+
+    // 8 radiant impact shards.
+    final shardPaint = Paint()..color = color.withValues(alpha: alpha);
+    final sparkR = sqSize * (0.18 + 0.62 * t);
+    final shardSize = sqSize * 0.085 * (1.0 - t * 0.6);
+    for (var i = 0; i < 8; i++) {
+      final angle = (i * math.pi / 4) + t * 0.25;
+      final pt = Offset(
+        center.dx + math.cos(angle) * sparkR,
+        center.dy + math.sin(angle) * sparkR,
+      );
+      canvas.save();
+      canvas.translate(pt.dx, pt.dy);
+      canvas.rotate(angle);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: shardSize * 2.1,
+            height: shardSize * 0.85,
+          ),
+          const Radius.circular(2),
+        ),
+        shardPaint,
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CaptureBurstPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.square != square ||
+      oldDelegate.isFlipped != isFlipped ||
+      oldDelegate.color != color;
+}
+
+// ---------------------------------------------------------------------------
+// Interactive 8×8 Cyber-Arena Chess Board Screen
 // ---------------------------------------------------------------------------
 
 class ChessBoardScreen extends StatefulWidget {
@@ -3041,6 +4063,7 @@ class ChessBoardScreen extends StatefulWidget {
     required this.level,
     required this.humanColor,
     required this.timeControl,
+    this.variant = ChessVariant.classic,
     this.initialEngine,
   }) : isVsAi = true,
        whiteName = 'Player',
@@ -3053,6 +4076,7 @@ class ChessBoardScreen extends StatefulWidget {
     required this.whiteName,
     required this.blackName,
     required this.timeControl,
+    this.variant = ChessVariant.classic,
     this.autoFlip = false,
     this.initialEngine,
   }) : isVsAi = false,
@@ -3066,6 +4090,7 @@ class ChessBoardScreen extends StatefulWidget {
   final String whiteName;
   final String blackName;
   final ChessTimeControl timeControl;
+  final ChessVariant variant;
   final bool autoFlip;
   final ChessEngine? initialEngine;
 
@@ -3082,36 +4107,55 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
   late final AnimationController _captureRippleController;
   late final AnimationController _shakeController;
   late final AnimationController _calloutController;
+  final ScrollController _tickerScrollController = ScrollController();
 
   Timer? _clockTimer;
   Timer? _aiTimer;
 
+  // Selection, hint & visual HUD state.
   int? _selectedSquare;
   List<ChessMove> _selectedLegalMoves = const [];
   ({ChessMove move, String reason})? _hint;
   bool _boardFlipped = false;
   bool _showEvalBar = true;
+  bool _showThreatRadar = false;
   bool _isPaused = false;
   bool _clockStarted = false;
   bool _endModalShown = false;
   bool _confettiActive = false;
   int _confettiKey = 0;
 
+  // Unified board pointer state (zero dead zones, instant tap + smooth drag).
+  int? _activePointerId;
+  Offset? _pointerDownPos;
+  int? _pointerDownSq;
+  bool _tappedAlreadySelected = false;
+  bool _isDraggingPiece = false;
+  Offset? _dragLocalPos;
+  int? _hoverSquare;
+  ({int from, int to})? _queuedPremove;
+
+  // Dynamic combat momentum tracking.
+  int _comboStreak = 0;
+  ChessColor? _comboOwner;
+  bool _aiThinking = false;
+
   int _whiteSecondsLeft = 0;
   int _blackSecondsLeft = 0;
 
-  // Bounded piece glide animation state.
+  // Bounded piece glide & burst FX state.
   ChessPiece? _glidingPiece;
   int? _glideFrom;
   int? _glideTo;
   int? _captureRippleSq;
+  Color _captureRippleColor = VibeColors.hotMagenta;
   String? _calloutText;
   Color _calloutColor = VibeColors.warmGold;
 
   @override
   void initState() {
     super.initState();
-    _engine = widget.initialEngine ?? ChessEngine();
+    _engine = widget.initialEngine ?? ChessEngine(variant: widget.variant);
     _theme = widget.level != null
         ? ChessBoardThemes.byId(widget.level!.boardThemeId)
         : ChessBoardThemes.all.first;
@@ -3121,7 +4165,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     _moveAnimController =
         AnimationController(
           vsync: this,
-          duration: const Duration(milliseconds: 220),
+          duration: const Duration(milliseconds: 165),
         )..addStatusListener((s) {
           if (s == AnimationStatus.completed && mounted) {
             setState(() {
@@ -3165,6 +4209,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     _captureRippleController.dispose();
     _shakeController.dispose();
     _calloutController.dispose();
+    _tickerScrollController.dispose();
     super.dispose();
   }
 
@@ -3213,8 +4258,11 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
       _isPaused = !_isPaused;
       if (_isPaused) {
         _clockTimer?.cancel();
-      } else if (_clockStarted) {
-        _ensureClockTicking();
+        _aiTimer?.cancel();
+        _aiThinking = false;
+      } else {
+        if (_clockStarted) _ensureClockTicking();
+        _scheduleAiIfNeeded();
       }
     });
   }
@@ -3242,6 +4290,18 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     return color == ChessColor.white ? 'cyber_fox' : 'disco_skull';
   }
 
+  String _reactiveBossStatus(ChessColor aiColor) {
+    if (_aiThinking) return '⚡ Thinking...';
+    if (!_engine.isGameOver && _engine.isInCheck(aiColor.opposite)) {
+      return '🔥 Check!';
+    }
+    final cp = _engine.evaluateCentipawns();
+    final aiCp = aiColor == ChessColor.white ? cp : -cp;
+    if (aiCp >= 200) return '😈 Pressing!';
+    if (aiCp <= -200) return '🛡️ Guarding';
+    return widget.level!.title;
+  }
+
   String _formatClock(int seconds) {
     final m = seconds ~/ 60;
     final s = seconds % 60;
@@ -3257,59 +4317,111 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     _calloutController.forward(from: 0);
   }
 
+  void _scrollTickerToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_tickerScrollController.hasClients) return;
+      _tickerScrollController.animateTo(
+        _tickerScrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
   void _scheduleAiIfNeeded() {
     _aiTimer?.cancel();
-    if (!_isAiTurn || _isPaused) return;
-    _aiTimer = Timer(const Duration(milliseconds: 340), () {
+    if (!_isAiTurn || _isPaused) {
+      if (_aiThinking && mounted) setState(() => _aiThinking = false);
+      return;
+    }
+    if (mounted && !_aiThinking) {
+      setState(() => _aiThinking = true);
+    }
+    _aiTimer = Timer(const Duration(milliseconds: 180), () {
       if (!mounted || !_isAiTurn || _isPaused) return;
       final move = ChessAi.pickBestMove(_engine, widget.level!);
+      _aiThinking = false;
       if (move != null) {
         _executeMove(move);
+        _afterAiMoveProcessPremove();
+      } else if (mounted) {
+        setState(() {});
       }
     });
   }
 
-  Future<void> _onSquareTap(int sq) async {
-    if (_engine.isGameOver || _isAiTurn || _isPaused) return;
-
-    // If a move target was tapped, commit it (prompting promotion if needed).
-    final matchingMoves = _selectedLegalMoves.where((m) => m.to == sq).toList();
-    if (matchingMoves.isNotEmpty) {
-      if (matchingMoves.length > 1 && matchingMoves.first.promotion != null) {
-        final picked = await _pickPromotionPiece(_engine.sideToMove);
-        if (picked == null || !mounted) return;
-        final chosen = matchingMoves.firstWhere(
-          (m) => m.promotion == picked,
-          orElse: () => matchingMoves.first,
+  void _afterAiMoveProcessPremove() {
+    if (!mounted || _engine.isGameOver || _isAiTurn) return;
+    if (_queuedPremove != null) {
+      final pm = _queuedPremove!;
+      _queuedPremove = null;
+      final candidates = _resolveLegalMovesTo(pm.from, pm.to);
+      if (candidates.isNotEmpty) {
+        final chosen = candidates.firstWhere(
+          (m) => m.promotion == ChessPieceType.queen,
+          orElse: () => candidates.first,
         );
         _executeMove(chosen);
-      } else {
-        _executeMove(matchingMoves.first);
+        return;
       }
-      return;
     }
-
-    final piece = _engine.board[sq];
-    if (piece != null && piece.color == _engine.sideToMove) {
-      HapticFeedback.selectionClick();
-      setState(() {
-        _selectedSquare = sq;
-        _selectedLegalMoves = _engine.legalMoves(fromSquare: sq);
-      });
-    } else {
-      setState(() {
-        _selectedSquare = null;
-        _selectedLegalMoves = const [];
-      });
+    if (_selectedSquare != null) {
+      final p = _engine.board[_selectedSquare!];
+      if (p != null && p.color == widget.humanColor) {
+        setState(() {
+          _selectedLegalMoves = _engine.legalMoves(
+            fromSquare: _selectedSquare!,
+          );
+        });
+      } else {
+        setState(() {
+          _selectedSquare = null;
+          _selectedLegalMoves = const [];
+        });
+      }
     }
   }
 
-  Future<void> _onPieceDropped(int fromSq, int toSq) async {
-    if (_engine.isGameOver || _isAiTurn || _isPaused) return;
-    final candidates = _engine
-        .legalMoves(fromSquare: fromSq)
-        .where((m) => m.to == toSq)
-        .toList();
+  int? _squareFromLocalOffset(Offset pos, double gridSize) {
+    if (gridSize <= 0) return null;
+    if (pos.dx < 0 || pos.dy < 0 || pos.dx >= gridSize || pos.dy >= gridSize) {
+      return null;
+    }
+    final sqSize = gridSize / 8.0;
+    final visualCol = (pos.dx ~/ sqSize).clamp(0, 7);
+    final visualRow = (pos.dy ~/ sqSize).clamp(0, 7);
+    final boardCol = _boardFlipped ? 7 - visualCol : visualCol;
+    final boardRow = _boardFlipped ? 7 - visualRow : visualRow;
+    return ChessEngine.squareOf(boardRow, boardCol);
+  }
+
+  /// Resolves legal moves from [fromSq] to [targetSq], including intuitive
+  /// King-onto-Friendly-Rook castling shortcuts.
+  List<ChessMove> _resolveLegalMovesTo(int fromSq, int targetSq) {
+    final fromMoves = _engine.legalMoves(fromSquare: fromSq);
+    final direct = fromMoves.where((m) => m.to == targetSq).toList();
+    if (direct.isNotEmpty) return direct;
+
+    final movingPiece = _engine.board[fromSq];
+    final targetPiece = _engine.board[targetSq];
+    if (movingPiece?.type == ChessPieceType.king &&
+        targetPiece != null &&
+        targetPiece.color == movingPiece!.color &&
+        targetPiece.type == ChessPieceType.rook) {
+      final col = ChessEngine.colOf(targetSq);
+      if (col == 7) {
+        return fromMoves.where((m) => m.isCastleKingside).toList();
+      } else if (col == 0) {
+        return fromMoves.where((m) => m.isCastleQueenside).toList();
+      }
+    }
+    return const [];
+  }
+
+  Future<void> _commitCandidateMoves(
+    List<ChessMove> candidates, {
+    required bool animateGlide,
+  }) async {
     if (candidates.isEmpty) return;
     if (candidates.length > 1 && candidates.first.promotion != null) {
       final picked = await _pickPromotionPiece(_engine.sideToMove);
@@ -3318,19 +4430,187 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
         (m) => m.promotion == picked,
         orElse: () => candidates.first,
       );
-      _executeMove(chosen);
+      _executeMove(chosen, animateGlide: animateGlide);
     } else {
-      _executeMove(candidates.first);
+      _executeMove(candidates.first, animateGlide: animateGlide);
     }
   }
 
-  void _executeMove(ChessMove move) {
+  void _onBoardPointerDown(PointerDownEvent event, double gridSize) {
+    if (_engine.isGameOver || _isPaused || _activePointerId != null) return;
+    final sq = _squareFromLocalOffset(event.localPosition, gridSize);
+    if (sq == null) return;
+
+    // During AI turn: never drop touches — allow pre-selection or premove!
+    if (_isAiTurn) {
+      if (_selectedSquare != null && sq != _selectedSquare) {
+        HapticFeedback.selectionClick();
+        setState(() {
+          _queuedPremove = (from: _selectedSquare!, to: sq);
+        });
+        return;
+      }
+      if (sq == _selectedSquare) {
+        setState(() {
+          _selectedSquare = null;
+          _queuedPremove = null;
+        });
+        return;
+      }
+      final piece = _engine.board[sq];
+      if (piece != null && piece.color == widget.humanColor) {
+        HapticFeedback.selectionClick();
+        setState(() {
+          _selectedSquare = sq;
+          _selectedLegalMoves = const [];
+          _queuedPremove = null;
+        });
+      }
+      return;
+    }
+
+    // Instant target commit on pointer-down (supports tap-tap + castling on rook).
+    if (_selectedSquare != null) {
+      final moves = _resolveLegalMovesTo(_selectedSquare!, sq);
+      if (moves.isNotEmpty) {
+        _activePointerId = null;
+        _pointerDownPos = null;
+        _pointerDownSq = null;
+        _isDraggingPiece = false;
+        _dragLocalPos = null;
+        _hoverSquare = null;
+        _commitCandidateMoves(moves, animateGlide: true);
+        return;
+      }
+    }
+
+    // Instant friendly piece selection + drag arm.
+    final piece = _engine.board[sq];
+    if (piece != null && piece.color == _engine.sideToMove) {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _activePointerId = event.pointer;
+        _pointerDownPos = event.localPosition;
+        _pointerDownSq = sq;
+        _hoverSquare = sq;
+        _dragLocalPos = event.localPosition;
+        _isDraggingPiece = false;
+        _tappedAlreadySelected = _selectedSquare == sq;
+        _selectedSquare = sq;
+        _selectedLegalMoves = _engine.legalMoves(fromSquare: sq);
+        _queuedPremove = null;
+      });
+    } else {
+      setState(() {
+        _selectedSquare = null;
+        _selectedLegalMoves = const [];
+        _queuedPremove = null;
+      });
+    }
+  }
+
+  void _onBoardPointerMove(PointerMoveEvent event, double gridSize) {
+    if (event.pointer != _activePointerId || _pointerDownSq == null) return;
+    final dist = (event.localPosition - _pointerDownPos!).distance;
+    final nextHover = _squareFromLocalOffset(event.localPosition, gridSize);
+    setState(() {
+      _dragLocalPos = event.localPosition;
+      _hoverSquare = nextHover;
+      if (dist >= 5.0) _isDraggingPiece = true;
+    });
+  }
+
+  void _onBoardPointerUp(PointerUpEvent event, double gridSize) {
+    if (event.pointer != _activePointerId) return;
+    final fromSq = _pointerDownSq;
+    final wasDragging = _isDraggingPiece;
+    final wasAlreadySelected = _tappedAlreadySelected;
+    final dropSq = _squareFromLocalOffset(event.localPosition, gridSize);
+
+    setState(() {
+      _activePointerId = null;
+      _pointerDownPos = null;
+      _pointerDownSq = null;
+      _isDraggingPiece = false;
+      _dragLocalPos = null;
+      _hoverSquare = null;
+    });
+
+    if (fromSq == null) return;
+    if (wasDragging && dropSq != null && dropSq != fromSq) {
+      if (_isAiTurn) {
+        setState(() => _queuedPremove = (from: fromSq, to: dropSq));
+        return;
+      }
+      final moves = _resolveLegalMovesTo(fromSq, dropSq);
+      if (moves.isNotEmpty) {
+        // Drag release snaps straight into place with landing burst (no backward flight).
+        _commitCandidateMoves(moves, animateGlide: false);
+        return;
+      }
+      // Invalid drop wobble forgiveness: keep piece selected.
+      return;
+    }
+
+    // Wobble forgiveness: only deselect on a clean second tap on the same square.
+    if (!wasDragging && wasAlreadySelected && dropSq == fromSq) {
+      setState(() {
+        _selectedSquare = null;
+        _selectedLegalMoves = const [];
+      });
+    }
+  }
+
+  void _onBoardPointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _activePointerId) return;
+    setState(() {
+      _activePointerId = null;
+      _pointerDownPos = null;
+      _pointerDownSq = null;
+      _isDraggingPiece = false;
+      _dragLocalPos = null;
+      _hoverSquare = null;
+    });
+  }
+
+  bool _isDoubleAttackFrom(ChessMove move, ChessColor mover) {
+    if (_engine.isGameOver) return false;
+    final probe = _engine.clone();
+    probe.sideToMove = mover;
+    final targets = <int>{};
+    for (final m in probe.legalMoves(fromSquare: move.to)) {
+      final victim = probe.board[m.to];
+      if (victim != null &&
+          victim.color != mover &&
+          (victim.type == ChessPieceType.king ||
+              victim.type.materialValue >= 300)) {
+        targets.add(m.to);
+      }
+    }
+    return targets.length >= 2;
+  }
+
+  void _executeMove(ChessMove move, {bool animateGlide = true}) {
     final movingColor = _engine.sideToMove;
     final movingPiece = _engine.board[move.from];
     final wasCapture = move.captured != null || move.isEnPassant;
 
     final ok = _engine.makeMove(move);
     if (!ok) return;
+
+    final givesCheck =
+        !_engine.isGameOver && _engine.isInCheck(_engine.sideToMove);
+    final isForcing = wasCapture || givesCheck || move.promotion != null;
+    if (isForcing) {
+      if (_comboOwner == movingColor) {
+        _comboStreak += 1;
+      } else {
+        _comboOwner = movingColor;
+        _comboStreak = 1;
+      }
+    } else if (_comboOwner == movingColor) {
+      _comboStreak = 0;
+    }
 
     // Apply time increment to the player who just moved, then start/keep ticking.
     if (widget.timeControl.isTimed) {
@@ -3349,25 +4629,47 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
       _selectedSquare = null;
       _selectedLegalMoves = const [];
       _hint = null;
-      _glidingPiece = movingPiece;
-      _glideFrom = move.from;
-      _glideTo = move.to;
-      if (wasCapture) {
+      _queuedPremove = null;
+      if (animateGlide) {
+        _glidingPiece = movingPiece;
+        _glideFrom = move.from;
+        _glideTo = move.to;
+      } else {
+        _glidingPiece = null;
+        _glideFrom = null;
+        _glideTo = null;
+      }
+      if (wasCapture || !animateGlide) {
         _captureRippleSq = move.to;
+        _captureRippleColor = wasCapture
+            ? VibeColors.hotMagenta
+            : _theme.highlightColor;
       }
       if (!widget.isVsAi && widget.autoFlip && !_engine.isGameOver) {
         _boardFlipped = _engine.sideToMove == ChessColor.black;
       }
     });
 
-    _moveAnimController.forward(from: 0);
+    if (animateGlide) {
+      _moveAnimController.forward(from: 0);
+    }
+    if (wasCapture || !animateGlide) {
+      _captureRippleController.forward(from: 0);
+    }
     if (wasCapture) {
       HapticFeedback.mediumImpact();
-      _captureRippleController.forward(from: 0);
     } else {
       HapticFeedback.lightImpact();
     }
 
+    _scrollTickerToEnd();
+
+    if (_engine.status == ChessGameStatus.hillConquered) {
+      _shakeController.forward(from: 0);
+      _spawnCallout('⛰️ HILL CONQUERED!', VibeColors.warmGold);
+      _handleGameOver();
+      return;
+    }
     if (_engine.status == ChessGameStatus.checkmate) {
       _shakeController.forward(from: 0);
       _spawnCallout('♛ CHECKMATE!', VibeColors.warmGold);
@@ -3380,9 +4682,17 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
       return;
     }
 
-    if (_engine.isInCheck(_engine.sideToMove)) {
+    if (givesCheck) {
       _shakeController.forward(from: 0);
-      _spawnCallout('⚠️ CHECK!', VibeColors.danger);
+      if (_comboStreak >= 2) {
+        _spawnCallout('🔥 COMBO x$_comboStreak • CHECK!', VibeColors.danger);
+      } else {
+        _spawnCallout('⚠️ CHECK!', VibeColors.danger);
+      }
+    } else if (_isDoubleAttackFrom(move, movingColor)) {
+      _spawnCallout('⚡ DOUBLE ATTACK!', VibeColors.warmGold);
+    } else if (_comboStreak >= 2 && wasCapture) {
+      _spawnCallout('🔥 COMBO x$_comboStreak!', VibeColors.neonOrange);
     } else if (move.isCastleKingside || move.isCastleQueenside) {
       _spawnCallout('🏰 CASTLE!', VibeColors.acidLime);
     } else if (move.promotion != null) {
@@ -3395,6 +4705,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
   void _handleGameOver() {
     _clockTimer?.cancel();
     _aiTimer?.cancel();
+    _aiThinking = false;
     if (_endModalShown) return;
     _endModalShown = true;
 
@@ -3423,6 +4734,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     if (_engine.moveHistory.isEmpty || _engine.isGameOver) return;
     HapticFeedback.selectionClick();
     _aiTimer?.cancel();
+    _aiThinking = false;
     setState(() {
       _engine.undoMove();
       if (widget.isVsAi && _isAiTurn && _engine.moveHistory.isNotEmpty) {
@@ -3431,6 +4743,9 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
       _selectedSquare = null;
       _selectedLegalMoves = const [];
       _hint = null;
+      _queuedPremove = null;
+      _comboStreak = 0;
+      _comboOwner = null;
       if (!widget.isVsAi && widget.autoFlip) {
         _boardFlipped = _engine.sideToMove == ChessColor.black;
       }
@@ -3459,10 +4774,14 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
 
   void _rematch() {
     setState(() {
-      _engine = ChessEngine();
+      _engine = ChessEngine(variant: widget.variant);
       _selectedSquare = null;
       _selectedLegalMoves = const [];
       _hint = null;
+      _queuedPremove = null;
+      _comboStreak = 0;
+      _comboOwner = null;
+      _aiThinking = false;
       _endModalShown = false;
       _confettiActive = false;
       _glidingPiece = null;
@@ -3649,6 +4968,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     final winColor = _engine.winner;
     final statusLabel = switch (_engine.status) {
       ChessGameStatus.checkmate => '♛ CHECKMATE!',
+      ChessGameStatus.hillConquered => '⛰️ HILL CONQUERED!',
       ChessGameStatus.stalemate => 'STALEMATE',
       ChessGameStatus.insufficientMaterial => 'INSUFFICIENT MATERIAL',
       ChessGameStatus.fiftyMoveRule => '50-MOVE DRAW',
@@ -3779,6 +5099,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                                 level: next,
                                 humanColor: widget.humanColor,
                                 timeControl: widget.timeControl,
+                                variant: widget.variant,
                               ),
                             ),
                           );
@@ -3812,6 +5133,9 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     final topColor = _boardFlipped ? ChessColor.white : ChessColor.black;
     final bottomColor = topColor.opposite;
     final modeBadge = widget.isVsAi ? 'LVL ${widget.level!.number}' : '2P';
+    final turnAccent = _engine.sideToMove == ChessColor.white
+        ? VibeColors.electricCyan
+        : VibeColors.hotMagenta;
 
     return VibeScaffoldBackground(
       child: Stack(
@@ -3953,11 +5277,10 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: _buildPlayerHud(topColor),
                     ),
-                    if (_showEvalBar)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
-                        child: _buildEvalBar(),
-                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+                      child: _buildTelemetryStrip(),
+                    ),
                     Expanded(
                       child: Center(
                         child: Padding(
@@ -3969,7 +5292,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                             aspectRatio: 1,
                             child: Stack(
                               children: [
-                                _buildBoardGrid(),
+                                _buildBoardGrid(turnAccent),
                                 if (_calloutText != null)
                                   _buildFloatingCallout(),
                                 if (_isPaused) _buildPauseOverlay(),
@@ -3983,19 +5306,63 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: _buildPlayerHud(bottomColor),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: _buildMoveTickerRibbon(),
+                    ),
+                    const SizedBox(height: 5),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
                       child: Row(
                         children: [
                           Expanded(
                             child: BouncyCartoonButton(
-                              key: const ValueKey('chess_hint_button'),
-                              height: 38,
+                              key: const ValueKey('chess_threat_toggle'),
+                              height: 36,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
+                                horizontal: 4,
                               ),
-                              borderRadius: 12,
+                              borderRadius: 11,
+                              borderWidth: 2,
+                              backgroundColor: _showThreatRadar
+                                  ? VibeColors.hotMagenta.withValues(
+                                      alpha: 0.25,
+                                    )
+                                  : VibeColors.surfaceLight,
+                              borderColor: _showThreatRadar
+                                  ? VibeColors.hotMagenta
+                                  : VibeColors.textMuted,
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                setState(
+                                  () => _showThreatRadar = !_showThreatRadar,
+                                );
+                              },
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '🛡️ RADAR',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: _showThreatRadar
+                                        ? VibeColors.hotMagenta
+                                        : VibeColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: BouncyCartoonButton(
+                              key: const ValueKey('chess_hint_button'),
+                              height: 36,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              borderRadius: 11,
                               borderWidth: 2,
                               backgroundColor: VibeColors.surfaceLight,
                               borderColor: VibeColors.warmGold,
@@ -4006,7 +5373,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                                 child: Text(
                                   '💡 HINT',
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 10.5,
                                     fontWeight: FontWeight.w900,
                                     color: VibeColors.warmGold,
                                   ),
@@ -4014,15 +5381,15 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Expanded(
                             child: BouncyCartoonButton(
                               key: const ValueKey('chess_undo_button'),
-                              height: 38,
+                              height: 36,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
+                                horizontal: 4,
                               ),
-                              borderRadius: 12,
+                              borderRadius: 11,
                               borderWidth: 2,
                               backgroundColor: VibeColors.surfaceLight,
                               borderColor: VibeColors.electricCyan,
@@ -4035,7 +5402,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                                 child: Text(
                                   '↩️ UNDO',
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 10.5,
                                     fontWeight: FontWeight.w900,
                                     color: VibeColors.electricCyan,
                                   ),
@@ -4043,15 +5410,15 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Expanded(
                             child: BouncyCartoonButton(
                               key: const ValueKey('chess_resign_button'),
-                              height: 38,
+                              height: 36,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
+                                horizontal: 4,
                               ),
-                              borderRadius: 12,
+                              borderRadius: 11,
                               borderWidth: 2,
                               backgroundColor: VibeColors.surfaceLight,
                               borderColor: VibeColors.danger,
@@ -4062,7 +5429,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                                 child: Text(
                                   '🏳️ RESIGN',
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 10.5,
                                     fontWeight: FontWeight.w900,
                                     color: VibeColors.danger,
                                   ),
@@ -4088,8 +5455,180 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     );
   }
 
+  Widget _buildTelemetryStrip() {
+    final cp = _engine.evaluateCentipawns();
+    final clamped = cp.clamp(-900, 900);
+    final whiteRatio = ((clamped + 900) / 1800.0).clamp(0.08, 0.92);
+    final evalLabel = cp.abs() >= 80000
+        ? (cp > 0 ? '+M' : '-M')
+        : (cp.abs() < 20
+              ? 'EVEN'
+              : '${cp > 0 ? '+' : ''}${(cp / 100).toStringAsFixed(1)}');
+    final opening = _engine.detectOpeningOrPhase();
+
+    return Row(
+      children: [
+        if (_showEvalBar) ...[
+          Expanded(
+            child: ClipRRect(
+              key: const ValueKey('chess_eval_bar'),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                height: 8,
+                color: VibeColors.hotMagenta.withValues(alpha: 0.7),
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: whiteRatio,
+                  child: Container(color: VibeColors.electricCyan),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: VibeColors.bgDeep,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: cp >= 20
+                    ? VibeColors.electricCyan
+                    : (cp <= -20
+                          ? VibeColors.hotMagenta
+                          : VibeColors.surfaceLight),
+                width: 1.4,
+              ),
+            ),
+            child: Text(
+              evalLabel,
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                color: cp >= 20
+                    ? VibeColors.electricCyan
+                    : (cp <= -20
+                          ? VibeColors.hotMagenta
+                          : VibeColors.textMuted),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+        ],
+        Flexible(
+          child: Container(
+            key: const ValueKey('chess_opening_badge'),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: VibeColors.surfaceCard,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: VibeColors.neonOrange, width: 1.4),
+            ),
+            child: Text(
+              opening,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                color: VibeColors.warmGold,
+              ),
+            ),
+          ),
+        ),
+        if (_comboStreak >= 2) ...[
+          const SizedBox(width: 5),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: VibeColors.neonOrange.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: VibeColors.neonOrange, width: 1.4),
+            ),
+            child: Text(
+              '🔥x$_comboStreak',
+              style: const TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                color: VibeColors.neonOrange,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildMoveTickerRibbon() {
+    final moves = _engine.moveHistory;
+    return GestureDetector(
+      onTap: _showMoveLogSheet,
+      child: Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: VibeColors.bgDeep.withValues(alpha: 0.9),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: VibeColors.surfaceLight, width: 1.4),
+        ),
+        child: moves.isEmpty
+            ? Row(
+                children: [
+                  const Icon(
+                    Icons.bolt_rounded,
+                    size: 13,
+                    color: VibeColors.electricCyan,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      widget.variant == ChessVariant.kingOfTheHill
+                          ? 'Tap or drag pieces • Reach the center Hill to win!'
+                          : 'Tap or drag any piece • Instant move & premove ready',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: VibeColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : ListView.builder(
+                controller: _tickerScrollController,
+                scrollDirection: Axis.horizontal,
+                itemCount: moves.length,
+                itemBuilder: (_, idx) {
+                  final isLatest = idx == moves.length - 1;
+                  final moveNum = (idx ~/ 2) + 1;
+                  final prefix = idx.isEven ? '$moveNum.' : '';
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Center(
+                      child: Text(
+                        '$prefix${moves[idx].san}',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: isLatest
+                              ? FontWeight.w900
+                              : FontWeight.w700,
+                          color: isLatest
+                              ? VibeColors.warmGold
+                              : VibeColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+
   Widget _buildPlayerHud(ChessColor color) {
     final isActive = !_engine.isGameOver && _engine.sideToMove == color;
+    final isAiCard = widget.isVsAi && color != widget.humanColor;
     final captured = color == ChessColor.white
         ? _engine.capturedByWhite
         : _engine.capturedByBlack;
@@ -4105,16 +5644,16 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
         : VibeColors.surfaceLight;
 
     return Container(
-      height: 50,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: VibeColors.surfaceCard,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor, width: isActive ? 2.8 : 2),
+        border: Border.all(color: borderColor, width: isActive ? 2.6 : 2),
         boxShadow: isActive
             ? [
                 BoxShadow(
-                  color: borderColor.withValues(alpha: 0.4),
+                  color: borderColor.withValues(alpha: 0.38),
                   blurRadius: 10,
                 ),
               ]
@@ -4133,15 +5672,44 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _nameFor(color),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w900,
-                    height: 1.1,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _nameFor(color),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w900,
+                          height: 1.1,
+                        ),
+                      ),
+                    ),
+                    if (isAiCard) ...[
+                      const SizedBox(width: 5),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: widget.level!.accentColor.withValues(
+                            alpha: 0.2,
+                          ),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          _reactiveBossStatus(color),
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w900,
+                            color: widget.level!.accentColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 Row(
                   children: [
@@ -4204,25 +5772,7 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     );
   }
 
-  Widget _buildEvalBar() {
-    final cp = _engine.evaluateCentipawns().clamp(-900, 900);
-    final whiteRatio = ((cp + 900) / 1800.0).clamp(0.08, 0.92);
-    return ClipRRect(
-      key: const ValueKey('chess_eval_bar'),
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        height: 8,
-        color: VibeColors.hotMagenta.withValues(alpha: 0.65),
-        child: FractionallySizedBox(
-          alignment: Alignment.centerLeft,
-          widthFactor: whiteRatio,
-          child: Container(color: VibeColors.electricCyan),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBoardGrid() {
+  Widget _buildBoardGrid(Color turnAccent) {
     final lastMove = _engine.moveHistory.isEmpty
         ? null
         : _engine.moveHistory.last;
@@ -4230,206 +5780,324 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
         ? _engine.findKing(_engine.sideToMove)
         : -1;
     final targetSquares = {for (final m in _selectedLegalMoves) m.to};
+    final castleTargetRooks = <int>{};
+    if (_selectedSquare != null &&
+        _engine.board[_selectedSquare!]?.type == ChessPieceType.king) {
+      final col = _selectedSquare! & 7;
+      final row = _selectedSquare! >> 3;
+      if (_selectedLegalMoves.any((m) => m.isCastleKingside) && col == 4) {
+        castleTargetRooks.add(ChessEngine.squareOf(row, 7));
+      }
+      if (_selectedLegalMoves.any((m) => m.isCastleQueenside) && col == 4) {
+        castleTargetRooks.add(ChessEngine.squareOf(row, 0));
+      }
+    }
+    final enemyAttacked = _showThreatRadar
+        ? _engine.attackedSquaresBy(_engine.sideToMove.opposite)
+        : const <int>{};
+    const railThickness = 16.0;
 
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _theme.borderColor, width: 3),
-        boxShadow: [
-          const BoxShadow(
-            color: VibeColors.borderDark,
-            offset: Offset(0, 5),
-            blurRadius: 0,
-          ),
-          BoxShadow(
-            color: _theme.borderColor.withValues(alpha: 0.3),
-            blurRadius: 14,
-          ),
-        ],
+    return CustomPaint(
+      painter: _ChessArenaTablePainter(
+        accentColor: _engine.isGameOver ? VibeColors.warmGold : turnAccent,
+        isFlipped: _boardFlipped,
+        railThickness: railThickness,
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(11),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final sqSize = constraints.maxWidth / 8.0;
-            return Stack(
-              children: [
-                Column(
-                  children: List.generate(8, (visualRow) {
-                    final boardRow = _boardFlipped ? 7 - visualRow : visualRow;
-                    return Expanded(
-                      child: Row(
-                        children: List.generate(8, (visualCol) {
-                          final boardCol = _boardFlipped
-                              ? 7 - visualCol
-                              : visualCol;
-                          final sq = ChessEngine.squareOf(boardRow, boardCol);
-                          final isLight = (boardRow + boardCol).isEven;
-                          final piece = _engine.board[sq];
-                          final isSelected = _selectedSquare == sq;
-                          final isLastMove =
-                              lastMove != null &&
-                              (lastMove.from == sq || lastMove.to == sq);
-                          final isHintSq =
-                              _hint != null &&
-                              (_hint!.move.from == sq || _hint!.move.to == sq);
-                          final isLegalTarget = targetSquares.contains(sq);
-                          final isChecked = sq == checkedKingSq;
-                          final hideGliding =
-                              _glidingPiece != null && _glideTo == sq;
+      child: Padding(
+        padding: const EdgeInsets.all(railThickness),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final gridSize = constraints.maxWidth;
+              final sqSize = gridSize / 8.0;
+              final draggedPiece = (_isDraggingPiece && _pointerDownSq != null)
+                  ? _engine.board[_pointerDownSq!]
+                  : null;
 
-                          Color bg = isLight
-                              ? _theme.lightSquare
-                              : _theme.darkSquare;
-                          if (isSelected) {
-                            bg = _theme.highlightColor.withValues(alpha: 0.45);
-                          } else if (isHintSq) {
-                            bg = VibeColors.warmGold.withValues(alpha: 0.42);
-                          } else if (isLastMove) {
-                            bg = _theme.borderColor.withValues(alpha: 0.25);
-                          }
+              return Listener(
+                key: const ValueKey('chess_board_surface'),
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (e) => _onBoardPointerDown(e, gridSize),
+                onPointerMove: (e) => _onBoardPointerMove(e, gridSize),
+                onPointerUp: (e) => _onBoardPointerUp(e, gridSize),
+                onPointerCancel: _onBoardPointerCancel,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Column(
+                      children: List.generate(8, (visualRow) {
+                        final boardRow = _boardFlipped
+                            ? 7 - visualRow
+                            : visualRow;
+                        return Expanded(
+                          child: Row(
+                            children: List.generate(8, (visualCol) {
+                              final boardCol = _boardFlipped
+                                  ? 7 - visualCol
+                                  : visualCol;
+                              final sq = ChessEngine.squareOf(
+                                boardRow,
+                                boardCol,
+                              );
+                              final isLight = (boardRow + boardCol).isEven;
+                              final piece = _engine.board[sq];
+                              final isSelected = _selectedSquare == sq;
+                              final isLastMove =
+                                  lastMove != null &&
+                                  (lastMove.from == sq || lastMove.to == sq);
+                              final isHintSq =
+                                  _hint != null &&
+                                  (_hint!.move.from == sq ||
+                                      _hint!.move.to == sq);
+                              final isPremoveSq =
+                                  _queuedPremove != null &&
+                                  (_queuedPremove!.from == sq ||
+                                      _queuedPremove!.to == sq);
+                              final isHillSq =
+                                  _engine.variant ==
+                                      ChessVariant.kingOfTheHill &&
+                                  ChessEngine.hillSquares.contains(sq);
+                              final isLegalTarget =
+                                  targetSquares.contains(sq) ||
+                                  castleTargetRooks.contains(sq);
+                              final isChecked = sq == checkedKingSq;
+                              final isThreatened = enemyAttacked.contains(sq);
+                              final isFriendlyInDanger =
+                                  isThreatened &&
+                                  piece != null &&
+                                  piece.color == _engine.sideToMove;
+                              final isHover =
+                                  _isDraggingPiece &&
+                                  _hoverSquare == sq &&
+                                  isLegalTarget;
+                              final hideGliding =
+                                  _glidingPiece != null && _glideTo == sq;
+                              final hideDragged =
+                                  _isDraggingPiece && _pointerDownSq == sq;
 
-                          final pieceWidget = (piece == null || hideGliding)
-                              ? null
-                              : _NeonChessPiece(
-                                  piece: piece,
-                                  size: sqSize * 0.84,
+                              Color bg = isLight
+                                  ? _theme.lightSquare
+                                  : _theme.darkSquare;
+                              if (isSelected) {
+                                bg = _theme.highlightColor.withValues(
+                                  alpha: 0.45,
                                 );
+                              } else if (isPremoveSq) {
+                                bg = VibeColors.warmGold.withValues(
+                                  alpha: 0.36,
+                                );
+                              } else if (isHintSq) {
+                                bg = VibeColors.warmGold.withValues(
+                                  alpha: 0.42,
+                                );
+                              } else if (isLastMove) {
+                                bg = _theme.borderColor.withValues(alpha: 0.25);
+                              }
 
-                          final draggablePiece =
-                              (pieceWidget != null &&
-                                  !_isAiTurn &&
-                                  !_isPaused &&
-                                  !_engine.isGameOver &&
-                                  piece!.color == _engine.sideToMove)
-                              ? Draggable<int>(
-                                  data: sq,
-                                  feedback: Material(
-                                    color: Colors.transparent,
-                                    child: _NeonChessPiece(
-                                      piece: piece,
-                                      size: sqSize * 1.05,
-                                    ),
-                                  ),
-                                  childWhenDragging: Opacity(
-                                    opacity: 0.25,
-                                    child: pieceWidget,
-                                  ),
-                                  child: pieceWidget,
-                                )
-                              : pieceWidget;
-
-                          return Expanded(
-                            child: DragTarget<int>(
-                              onWillAcceptWithDetails: (d) =>
-                                  d.data != sq && !_isAiTurn && !_isPaused,
-                              onAcceptWithDetails: (d) =>
-                                  _onPieceDropped(d.data, sq),
-                              builder: (ctx, _, _) {
-                                return GestureDetector(
+                              return Expanded(
+                                child: Container(
                                   key: ValueKey(
                                     'chess_sq_${ChessEngine.algebraic(sq)}',
                                   ),
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => _onSquareTap(sq),
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      color: bg,
-                                      boxShadow: isChecked
-                                          ? [
-                                              BoxShadow(
-                                                color: VibeColors.danger
-                                                    .withValues(alpha: 0.85),
-                                                blurRadius: 12,
-                                                spreadRadius: 1,
-                                              ),
-                                            ]
-                                          : null,
-                                      border: isChecked
-                                          ? Border.all(
-                                              color: VibeColors.danger,
-                                              width: 2.5,
-                                            )
-                                          : null,
-                                    ),
-                                    child: Stack(
-                                      alignment: Alignment.center,
-                                      children: [
-                                        if (visualCol == 0)
-                                          Positioned(
-                                            top: 1,
-                                            left: 2,
-                                            child: Text(
-                                              '${8 - boardRow}',
-                                              style: TextStyle(
-                                                fontSize: 7.5,
-                                                fontWeight: FontWeight.w900,
-                                                color: VibeColors.textMuted
-                                                    .withValues(alpha: 0.72),
-                                              ),
+                                  decoration: BoxDecoration(
+                                    color: bg,
+                                    gradient: (!isLight && !isSelected)
+                                        ? LinearGradient(
+                                            begin: Alignment.topLeft,
+                                            end: Alignment.bottomRight,
+                                            colors: [
+                                              bg,
+                                              Color.lerp(
+                                                    bg,
+                                                    _theme.borderColor,
+                                                    0.09,
+                                                  ) ??
+                                                  bg,
+                                            ],
+                                          )
+                                        : null,
+                                    boxShadow: isChecked
+                                        ? [
+                                            BoxShadow(
+                                              color: VibeColors.danger
+                                                  .withValues(alpha: 0.85),
+                                              blurRadius: 12,
+                                              spreadRadius: 1,
                                             ),
-                                          ),
-                                        if (visualRow == 7)
-                                          Positioned(
-                                            bottom: 1,
-                                            right: 2,
-                                            child: Text(
-                                              String.fromCharCode(
-                                                'a'.codeUnitAt(0) + boardCol,
-                                              ),
-                                              style: TextStyle(
-                                                fontSize: 7.5,
-                                                fontWeight: FontWeight.w900,
-                                                color: VibeColors.textMuted
-                                                    .withValues(alpha: 0.72),
-                                              ),
-                                            ),
-                                          ),
-                                        if (isLegalTarget && piece == null)
-                                          Container(
-                                            width: sqSize * 0.28,
-                                            height: sqSize * 0.28,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: _theme.highlightColor
-                                                  .withValues(alpha: 0.72),
-                                            ),
-                                          ),
-                                        if (isLegalTarget && piece != null)
-                                          Container(
-                                            width: sqSize * 0.86,
-                                            height: sqSize * 0.86,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: VibeColors.danger
-                                                    .withValues(alpha: 0.85),
-                                                width: 3,
-                                              ),
-                                            ),
-                                          ),
-                                        ?draggablePiece,
-                                      ],
-                                    ),
+                                          ]
+                                        : null,
+                                    border: isChecked
+                                        ? Border.all(
+                                            color: VibeColors.danger,
+                                            width: 2.5,
+                                          )
+                                        : (isHover
+                                              ? Border.all(
+                                                  color: VibeColors.warmGold,
+                                                  width: 2.5,
+                                                )
+                                              : (isHillSq
+                                                    ? Border.all(
+                                                        color: VibeColors
+                                                            .warmGold
+                                                            .withValues(
+                                                              alpha: 0.72,
+                                                            ),
+                                                        width: 1.8,
+                                                      )
+                                                    : null)),
                                   ),
-                                );
-                              },
-                            ),
-                          );
-                        }),
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      if (isHillSq)
+                                        Container(
+                                          color: VibeColors.warmGold.withValues(
+                                            alpha: 0.14,
+                                          ),
+                                          child: piece == null
+                                              ? Icon(
+                                                  Icons.landscape_rounded,
+                                                  size: sqSize * 0.44,
+                                                  color: VibeColors.warmGold
+                                                      .withValues(alpha: 0.36),
+                                                )
+                                              : null,
+                                        ),
+                                      if (isThreatened)
+                                        Positioned.fill(
+                                          child: Container(
+                                            color: VibeColors.hotMagenta
+                                                .withValues(
+                                                  alpha: isFriendlyInDanger
+                                                      ? 0.28
+                                                      : 0.14,
+                                                ),
+                                          ),
+                                        ),
+                                      if (isFriendlyInDanger)
+                                        Positioned.fill(
+                                          child: CustomPaint(
+                                            painter: _CaptureReticlePainter(
+                                              color: VibeColors.danger
+                                                  .withValues(alpha: 0.8),
+                                            ),
+                                          ),
+                                        ),
+                                      if (isSelected && piece != null)
+                                        Container(
+                                          width: sqSize * 0.82,
+                                          height: sqSize * 0.82,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: _theme.highlightColor,
+                                              width: 2.2,
+                                            ),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: _theme.highlightColor
+                                                    .withValues(alpha: 0.35),
+                                                blurRadius: 8,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      if (isLegalTarget && piece == null)
+                                        Container(
+                                          width: sqSize * 0.30,
+                                          height: sqSize * 0.30,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: _theme.highlightColor
+                                                .withValues(alpha: 0.82),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: _theme.highlightColor
+                                                    .withValues(alpha: 0.45),
+                                                blurRadius: 6,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      if (isLegalTarget && piece != null)
+                                        Positioned.fill(
+                                          child: CustomPaint(
+                                            painter: _CaptureReticlePainter(
+                                              color:
+                                                  castleTargetRooks.contains(sq)
+                                                  ? VibeColors.acidLime
+                                                  : VibeColors.danger,
+                                            ),
+                                          ),
+                                        ),
+                                      if (piece != null &&
+                                          !hideGliding &&
+                                          !hideDragged)
+                                        Transform.scale(
+                                          scale: isSelected ? 1.10 : 1.0,
+                                          child: _NeonChessPiece(
+                                            piece: piece,
+                                            size: sqSize * 0.84,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }),
+                          ),
+                        );
+                      }),
+                    ),
+                    if (lastMove != null && !_isDraggingPiece)
+                      IgnorePointer(
+                        child: CustomPaint(
+                          size: Size(gridSize, gridSize),
+                          painter: _LastMoveArrowPainter(
+                            fromSq: lastMove.from,
+                            toSq: lastMove.to,
+                            isFlipped: _boardFlipped,
+                            color: _theme.highlightColor,
+                          ),
+                        ),
                       ),
-                    );
-                  }),
+                    if (_glidingPiece != null &&
+                        _glideFrom != null &&
+                        _glideTo != null)
+                      _buildGlidingPieceOverlay(sqSize),
+                    if (_captureRippleSq != null)
+                      IgnorePointer(
+                        child: AnimatedBuilder(
+                          animation: _captureRippleController,
+                          builder: (_, _) => CustomPaint(
+                            size: Size(gridSize, gridSize),
+                            painter: _CaptureBurstPainter(
+                              square: _captureRippleSq!,
+                              isFlipped: _boardFlipped,
+                              progress: _captureRippleController.value,
+                              color: _captureRippleColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (draggedPiece != null && _dragLocalPos != null)
+                      Positioned(
+                        left: _dragLocalPos!.dx - sqSize * 0.56,
+                        top: _dragLocalPos!.dy - sqSize * 0.84,
+                        child: IgnorePointer(
+                          child: _NeonChessPiece(
+                            piece: draggedPiece,
+                            size: sqSize * 1.12,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-                if (_glidingPiece != null &&
-                    _glideFrom != null &&
-                    _glideTo != null)
-                  _buildGlidingPieceOverlay(sqSize),
-                if (_captureRippleSq != null)
-                  _buildCaptureRippleOverlay(sqSize),
-              ],
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -4448,14 +6116,16 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
     final tc = _boardFlipped
         ? 7 - ChessEngine.colOf(_glideTo!)
         : ChessEngine.colOf(_glideTo!);
+    final isKnight = _glidingPiece!.type == ChessPieceType.knight;
 
     return IgnorePointer(
       child: AnimatedBuilder(
         animation: _moveAnimController,
         builder: (_, _) {
           final t = Curves.easeOutCubic.transform(_moveAnimController.value);
+          final hop = isKnight ? -math.sin(t * math.pi) * sqSize * 0.40 : 0.0;
           final left = (fc + (tc - fc) * t) * sqSize + sqSize * 0.08;
-          final top = (fr + (tr - fr) * t) * sqSize + sqSize * 0.08;
+          final top = (fr + (tr - fr) * t) * sqSize + sqSize * 0.08 + hop;
           return Stack(
             children: [
               Positioned(
@@ -4464,50 +6134,6 @@ class _ChessBoardScreenState extends State<ChessBoardScreen>
                 child: _NeonChessPiece(
                   piece: _glidingPiece!,
                   size: sqSize * 0.84,
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildCaptureRippleOverlay(double sqSize) {
-    final vr = _boardFlipped
-        ? 7 - ChessEngine.rowOf(_captureRippleSq!)
-        : ChessEngine.rowOf(_captureRippleSq!);
-    final vc = _boardFlipped
-        ? 7 - ChessEngine.colOf(_captureRippleSq!)
-        : ChessEngine.colOf(_captureRippleSq!);
-    final cx = (vc + 0.5) * sqSize;
-    final cy = (vr + 0.5) * sqSize;
-
-    return IgnorePointer(
-      child: AnimatedBuilder(
-        animation: _captureRippleController,
-        builder: (_, _) {
-          final t = Curves.easeOutCubic.transform(
-            _captureRippleController.value,
-          );
-          final r = sqSize * (0.28 + 0.48 * t);
-          return Stack(
-            children: [
-              Positioned(
-                left: cx - r,
-                top: cy - r,
-                child: Container(
-                  width: r * 2,
-                  height: r * 2,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: VibeColors.hotMagenta.withValues(
-                        alpha: (1 - t) * 0.9,
-                      ),
-                      width: 3.5 * (1 - t * 0.4),
-                    ),
-                  ),
                 ),
               ),
             ],
@@ -4601,7 +6227,8 @@ class ChessPuzzlesScreen extends StatefulWidget {
   State<ChessPuzzlesScreen> createState() => _ChessPuzzlesScreenState();
 }
 
-class _ChessPuzzlesScreenState extends State<ChessPuzzlesScreen> {
+class _ChessPuzzlesScreenState extends State<ChessPuzzlesScreen>
+    with SingleTickerProviderStateMixin {
   int _puzzleIndex = 0;
   late ChessEngine _engine;
   int? _selectedSq;
@@ -4612,11 +6239,38 @@ class _ChessPuzzlesScreenState extends State<ChessPuzzlesScreen> {
   String? _feedback;
   Color _feedbackColor = VibeColors.acidLime;
 
+  // Unified pointer controller state (zero dead zones, tap + drag).
+  int? _activePointerId;
+  Offset? _pointerDownPos;
+  int? _pointerDownSq;
+  bool _tappedAlreadySelected = false;
+  bool _isDragging = false;
+  Offset? _dragLocalPos;
+  int? _hoverSq;
+
+  late final AnimationController _burstController;
+  int? _burstSq;
+
   @override
   void initState() {
     super.initState();
+    _burstController =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 360),
+        )..addStatusListener((s) {
+          if (s == AnimationStatus.completed && mounted) {
+            setState(() => _burstSq = null);
+          }
+        });
     _loadPuzzle(0);
     _loadSolved();
+  }
+
+  @override
+  void dispose() {
+    _burstController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadSolved() async {
@@ -4634,50 +6288,87 @@ class _ChessPuzzlesScreenState extends State<ChessPuzzlesScreen> {
     _showHint = false;
     _solvedCurrent = false;
     _feedback = null;
+    _activePointerId = null;
+    _pointerDownPos = null;
+    _pointerDownSq = null;
+    _isDragging = false;
+    _dragLocalPos = null;
+    _hoverSq = null;
+    _burstSq = null;
   }
 
-  Future<void> _onSquareTap(int sq) async {
-    if (_solvedCurrent) return;
-    final matching = _legalFromSelected.where((m) => m.to == sq).toList();
-    if (matching.isNotEmpty) {
-      final move = matching.firstWhere(
-        (m) => m.promotion == ChessPieceType.queen,
-        orElse: () => matching.first,
+  int? _sqFromOffset(Offset pos, double gridSize) {
+    if (gridSize <= 0) return null;
+    if (pos.dx < 0 || pos.dy < 0 || pos.dx >= gridSize || pos.dy >= gridSize) {
+      return null;
+    }
+    final sqSize = gridSize / 8.0;
+    final col = (pos.dx ~/ sqSize).clamp(0, 7);
+    final row = (pos.dy ~/ sqSize).clamp(0, 7);
+    return ChessEngine.squareOf(row, col);
+  }
+
+  Future<void> _tryCommitMoves(List<ChessMove> matching) async {
+    final move = matching.firstWhere(
+      (m) => m.promotion == ChessPieceType.queen,
+      orElse: () => matching.first,
+    );
+    final puzzle = ChessTacticsPuzzles.all[_puzzleIndex];
+    final clone = _engine.clone();
+    clone.makeMove(move);
+    if (clone.status == ChessGameStatus.checkmate) {
+      HapticFeedback.heavyImpact();
+      _engine.makeMove(move);
+      _burstSq = move.to;
+      _burstController.forward(from: 0);
+      await ChessLevelProgress.recordPuzzleSolved(
+        puzzle.id,
+        preferences: widget.preferences,
       );
-      final puzzle = ChessTacticsPuzzles.all[_puzzleIndex];
-      final clone = _engine.clone();
-      clone.makeMove(move);
-      if (clone.status == ChessGameStatus.checkmate) {
-        HapticFeedback.heavyImpact();
-        _engine.makeMove(move);
-        await ChessLevelProgress.recordPuzzleSolved(
-          puzzle.id,
-          preferences: widget.preferences,
-        );
-        if (!mounted) return;
-        setState(() {
-          _solvedCurrent = true;
-          _solvedIds = Set<String>.from(_solvedIds)..add(puzzle.id);
-          _selectedSq = null;
-          _legalFromSelected = const [];
-          _feedback = '✅ ${puzzle.explanation}';
-          _feedbackColor = VibeColors.acidLime;
-        });
-      } else {
-        HapticFeedback.selectionClick();
-        setState(() {
-          _selectedSq = null;
-          _legalFromSelected = const [];
-          _feedback = 'Not checkmate — try a sharper move!';
-          _feedbackColor = VibeColors.danger;
-        });
+      if (!mounted) return;
+      setState(() {
+        _solvedCurrent = true;
+        _solvedIds = Set<String>.from(_solvedIds)..add(puzzle.id);
+        _selectedSq = null;
+        _legalFromSelected = const [];
+        _feedback = '✅ ${puzzle.explanation}';
+        _feedbackColor = VibeColors.acidLime;
+      });
+    } else {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _selectedSq = null;
+        _legalFromSelected = const [];
+        _feedback = 'Not checkmate — try a sharper move!';
+        _feedbackColor = VibeColors.danger;
+      });
+    }
+  }
+
+  void _onPointerDown(PointerDownEvent event, double gridSize) {
+    if (_solvedCurrent || _activePointerId != null) return;
+    final sq = _sqFromOffset(event.localPosition, gridSize);
+    if (sq == null) return;
+
+    if (_selectedSq != null) {
+      final matching = _legalFromSelected.where((m) => m.to == sq).toList();
+      if (matching.isNotEmpty) {
+        _tryCommitMoves(matching);
+        return;
       }
-      return;
     }
 
     final p = _engine.board[sq];
     if (p != null && p.color == _engine.sideToMove) {
+      HapticFeedback.selectionClick();
       setState(() {
+        _activePointerId = event.pointer;
+        _pointerDownPos = event.localPosition;
+        _pointerDownSq = sq;
+        _hoverSq = sq;
+        _dragLocalPos = event.localPosition;
+        _isDragging = false;
+        _tappedAlreadySelected = _selectedSq == sq;
         _selectedSq = sq;
         _legalFromSelected = _engine.legalMoves(fromSquare: sq);
       });
@@ -4687,6 +6378,67 @@ class _ChessPuzzlesScreenState extends State<ChessPuzzlesScreen> {
         _legalFromSelected = const [];
       });
     }
+  }
+
+  void _onPointerMove(PointerMoveEvent event, double gridSize) {
+    if (event.pointer != _activePointerId || _pointerDownSq == null) return;
+    final dist = (event.localPosition - _pointerDownPos!).distance;
+    final nextHover = _sqFromOffset(event.localPosition, gridSize);
+    setState(() {
+      _dragLocalPos = event.localPosition;
+      _hoverSq = nextHover;
+      if (dist >= 5.0) _isDragging = true;
+    });
+  }
+
+  void _onPointerUp(PointerUpEvent event, double gridSize) {
+    if (event.pointer != _activePointerId) return;
+    final fromSq = _pointerDownSq;
+    final wasDragging = _isDragging;
+    final wasAlreadySelected = _tappedAlreadySelected;
+    final dropSq = _sqFromOffset(event.localPosition, gridSize);
+
+    setState(() {
+      _activePointerId = null;
+      _pointerDownPos = null;
+      _pointerDownSq = null;
+      _isDragging = false;
+      _dragLocalPos = null;
+      _hoverSq = null;
+    });
+
+    if (fromSq == null) return;
+    if (wasDragging && dropSq != null && dropSq != fromSq) {
+      final matching = _engine
+          .legalMoves(fromSquare: fromSq)
+          .where((m) => m.to == dropSq)
+          .toList();
+      if (matching.isNotEmpty) {
+        _tryCommitMoves(matching);
+        return;
+      }
+      // Wobble / invalid drop forgiveness: keep source selected.
+      return;
+    }
+
+    if (!wasDragging && wasAlreadySelected && dropSq == fromSq) {
+      setState(() {
+        _selectedSq = null;
+        _legalFromSelected = const [];
+      });
+    }
+  }
+
+  void _onPointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _activePointerId) return;
+    setState(() {
+      _activePointerId = null;
+      _pointerDownPos = null;
+      _pointerDownSq = null;
+      _isDragging = false;
+      _dragLocalPos = null;
+      _hoverSq = null;
+    });
   }
 
   @override
@@ -4787,7 +6539,7 @@ class _ChessPuzzlesScreenState extends State<ChessPuzzlesScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${_engine.sideToMove.label} to move — find checkmate!',
+                          '${_engine.sideToMove.label} to move — tap or drag for checkmate!',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -4803,97 +6555,182 @@ class _ChessPuzzlesScreenState extends State<ChessPuzzlesScreen> {
                       constraints: const BoxConstraints(maxWidth: 380),
                       child: AspectRatio(
                         aspectRatio: 1,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: boardTheme.borderColor,
-                              width: 3,
-                            ),
+                        child: CustomPaint(
+                          painter: _ChessArenaTablePainter(
+                            accentColor: boardTheme.borderColor,
+                            isFlipped: false,
+                            railThickness: 16,
                           ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(11),
-                            child: LayoutBuilder(
-                              builder: (_, constraints) {
-                                final sqSize = constraints.maxWidth / 8.0;
-                                return Column(
-                                  children: List.generate(8, (r) {
-                                    return Expanded(
-                                      child: Row(
-                                        children: List.generate(8, (c) {
-                                          final sq = ChessEngine.squareOf(r, c);
-                                          final isLight = (r + c).isEven;
-                                          final piece = _engine.board[sq];
-                                          final isSelected = _selectedSq == sq;
-                                          final isTarget = targetSquares
-                                              .contains(sq);
-                                          final bg = isSelected
-                                              ? boardTheme.highlightColor
-                                                    .withValues(alpha: 0.45)
-                                              : (isLight
-                                                    ? boardTheme.lightSquare
-                                                    : boardTheme.darkSquare);
-                                          return Expanded(
-                                            child: GestureDetector(
-                                              key: ValueKey(
-                                                'puzzle_sq_${ChessEngine.algebraic(sq)}',
-                                              ),
-                                              behavior: HitTestBehavior.opaque,
-                                              onTap: () => _onSquareTap(sq),
-                                              child: Container(
-                                                color: bg,
-                                                child: Stack(
-                                                  alignment: Alignment.center,
-                                                  children: [
-                                                    if (isTarget &&
-                                                        piece == null)
-                                                      Container(
-                                                        width: sqSize * 0.28,
-                                                        height: sqSize * 0.28,
-                                                        decoration:
-                                                            BoxDecoration(
-                                                              shape: BoxShape
-                                                                  .circle,
-                                                              color: boardTheme
-                                                                  .highlightColor
-                                                                  .withValues(
-                                                                    alpha: 0.72,
-                                                                  ),
-                                                            ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: LayoutBuilder(
+                                builder: (_, constraints) {
+                                  final gridSize = constraints.maxWidth;
+                                  final sqSize = gridSize / 8.0;
+                                  final draggedPiece =
+                                      (_isDragging && _pointerDownSq != null)
+                                      ? _engine.board[_pointerDownSq!]
+                                      : null;
+                                  return Listener(
+                                    key: const ValueKey('chess_puzzle_surface'),
+                                    behavior: HitTestBehavior.opaque,
+                                    onPointerDown: (e) =>
+                                        _onPointerDown(e, gridSize),
+                                    onPointerMove: (e) =>
+                                        _onPointerMove(e, gridSize),
+                                    onPointerUp: (e) =>
+                                        _onPointerUp(e, gridSize),
+                                    onPointerCancel: _onPointerCancel,
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        Column(
+                                          children: List.generate(8, (r) {
+                                            return Expanded(
+                                              child: Row(
+                                                children: List.generate(8, (c) {
+                                                  final sq =
+                                                      ChessEngine.squareOf(
+                                                        r,
+                                                        c,
+                                                      );
+                                                  final isLight =
+                                                      (r + c).isEven;
+                                                  final piece =
+                                                      _engine.board[sq];
+                                                  final isSelected =
+                                                      _selectedSq == sq;
+                                                  final isTarget = targetSquares
+                                                      .contains(sq);
+                                                  final isHover =
+                                                      _isDragging &&
+                                                      _hoverSq == sq &&
+                                                      isTarget;
+                                                  final hideDragged =
+                                                      _isDragging &&
+                                                      _pointerDownSq == sq;
+                                                  final bg = isSelected
+                                                      ? boardTheme
+                                                            .highlightColor
+                                                            .withValues(
+                                                              alpha: 0.45,
+                                                            )
+                                                      : (isLight
+                                                            ? boardTheme
+                                                                  .lightSquare
+                                                            : boardTheme
+                                                                  .darkSquare);
+                                                  return Expanded(
+                                                    child: Container(
+                                                      key: ValueKey(
+                                                        'puzzle_sq_${ChessEngine.algebraic(sq)}',
                                                       ),
-                                                    if (isTarget &&
-                                                        piece != null)
-                                                      Container(
-                                                        width: sqSize * 0.86,
-                                                        height: sqSize * 0.86,
-                                                        decoration:
-                                                            BoxDecoration(
-                                                              shape: BoxShape
-                                                                  .circle,
-                                                              border: Border.all(
-                                                                color:
-                                                                    VibeColors
-                                                                        .danger,
-                                                                width: 3,
+                                                      decoration: BoxDecoration(
+                                                        color: bg,
+                                                        border: isHover
+                                                            ? Border.all(
+                                                                color: VibeColors
+                                                                    .warmGold,
+                                                                width: 2.5,
+                                                              )
+                                                            : null,
+                                                      ),
+                                                      child: Stack(
+                                                        alignment:
+                                                            Alignment.center,
+                                                        children: [
+                                                          if (isTarget &&
+                                                              piece == null)
+                                                            Container(
+                                                              width:
+                                                                  sqSize * 0.28,
+                                                              height:
+                                                                  sqSize * 0.28,
+                                                              decoration: BoxDecoration(
+                                                                shape: BoxShape
+                                                                    .circle,
+                                                                color: boardTheme
+                                                                    .highlightColor
+                                                                    .withValues(
+                                                                      alpha:
+                                                                          0.78,
+                                                                    ),
                                                               ),
                                                             ),
+                                                          if (isTarget &&
+                                                              piece != null)
+                                                            Positioned.fill(
+                                                              child: CustomPaint(
+                                                                painter: _CaptureReticlePainter(
+                                                                  color:
+                                                                      VibeColors
+                                                                          .danger,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          if (piece != null &&
+                                                              !hideDragged)
+                                                            Transform.scale(
+                                                              scale: isSelected
+                                                                  ? 1.09
+                                                                  : 1.0,
+                                                              child:
+                                                                  _NeonChessPiece(
+                                                                    piece:
+                                                                        piece,
+                                                                    size:
+                                                                        sqSize *
+                                                                        0.84,
+                                                                  ),
+                                                            ),
+                                                        ],
                                                       ),
-                                                    if (piece != null)
-                                                      _NeonChessPiece(
-                                                        piece: piece,
-                                                        size: sqSize * 0.84,
-                                                      ),
-                                                  ],
+                                                    ),
+                                                  );
+                                                }),
+                                              ),
+                                            );
+                                          }),
+                                        ),
+                                        if (_burstSq != null)
+                                          IgnorePointer(
+                                            child: AnimatedBuilder(
+                                              animation: _burstController,
+                                              builder: (_, _) => CustomPaint(
+                                                size: Size(gridSize, gridSize),
+                                                painter: _CaptureBurstPainter(
+                                                  square: _burstSq!,
+                                                  isFlipped: false,
+                                                  progress:
+                                                      _burstController.value,
+                                                  color: VibeColors.acidLime,
                                                 ),
                                               ),
                                             ),
-                                          );
-                                        }),
-                                      ),
-                                    );
-                                  }),
-                                );
-                              },
+                                          ),
+                                        if (draggedPiece != null &&
+                                            _dragLocalPos != null)
+                                          Positioned(
+                                            left:
+                                                _dragLocalPos!.dx -
+                                                sqSize * 0.56,
+                                            top:
+                                                _dragLocalPos!.dy -
+                                                sqSize * 0.82,
+                                            child: IgnorePointer(
+                                              child: _NeonChessPiece(
+                                                piece: draggedPiece,
+                                                size: sqSize * 1.12,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
                           ),
                         ),

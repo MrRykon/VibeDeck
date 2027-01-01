@@ -254,7 +254,9 @@ void main() {
   });
 
   group('ChessAi, ChessTacticsPuzzles, and ChessLevelProgress', () {
-    test('all 6 AI levels pick legal moves', () {
+    test('all 7 AI levels pick legal moves including Apex Overlord', () {
+      expect(ChessLevels.all.length, 7);
+      expect(ChessLevels.byNumber(7).name, 'Apex Overlord');
       final engine = ChessEngine();
       for (final level in ChessLevels.all) {
         final move = ChessAi.pickBestMove(
@@ -272,7 +274,7 @@ void main() {
       }
     });
 
-    test('Level 3+ immediately spots Mate-in-1', () {
+    test('Level 3–7 immediately spot Mate-in-1', () {
       final matePos = ChessEngine(fen: '6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1');
       for (final level in ChessLevels.all.where((l) => l.number >= 3)) {
         final move = ChessAi.pickBestMove(
@@ -289,6 +291,71 @@ void main() {
           reason: 'Level ${level.number} missed Ra8#',
         );
       }
+    });
+
+    test('Level 7 quiescence avoids hanging Queen for a defended pawn', () {
+      // Black queen on d5 can grab White pawn on b3, but a2 pawn defends b3.
+      final trapPos = ChessEngine(fen: '4k3/8/8/3q4/8/1P6/P7/4K2R b - - 0 1');
+      final sw = Stopwatch()..start();
+      final move = ChessAi.pickBestMove(
+        trapPos,
+        ChessLevels.byNumber(7),
+        random: math.Random(1),
+      );
+      sw.stop();
+      expect(move, isNotNull);
+      final targetAlg = ChessEngine.algebraic(move!.to);
+      expect(
+        targetAlg,
+        isNot('b3'),
+        reason: 'Apex Overlord blundered Qxb3 axb3!',
+      );
+      expect(sw.elapsedMilliseconds, lessThan(2000));
+    });
+
+    test('King of the Hill declares hillConquered on center hill entry', () {
+      final koth = ChessEngine(
+        fen: '7k/8/8/8/8/4K3/8/8 w - - 0 1',
+        variant: ChessVariant.kingOfTheHill,
+      );
+      expect(playAlgebraic(koth, 'e3', 'e4'), isTrue);
+      expect(koth.status, ChessGameStatus.hillConquered);
+      expect(koth.winner, ChessColor.white);
+      expect(koth.moveHistory.isNotEmpty, isTrue);
+    });
+
+    test('Freestyle generates valid mirrored army with opposite-color bishops and 20 moves', () {
+      for (var seed = 0; seed < 12; seed++) {
+        final fen = ChessEngine.generateFreestyleFen(math.Random(seed));
+        final whiteBack = fen.split(' ').first.split('/').last;
+        expect(whiteBack.length, 8);
+        expect(whiteBack, isNot('RNBQKBNR'));
+        expect(whiteBack[0], 'R');
+        expect(whiteBack[4], 'K');
+        expect(whiteBack[7], 'R');
+        final bishopIdx = [
+          for (var i = 0; i < 8; i++)
+            if (whiteBack[i] == 'B') i,
+        ];
+        expect(bishopIdx.length, 2);
+        expect(bishopIdx[0].isEven != bishopIdx[1].isEven, isTrue);
+
+        final engine = ChessEngine(fen: fen, variant: ChessVariant.freestyle);
+        expect(engine.legalMoves().length, 20);
+      }
+    });
+
+    test('Opening detector identifies classic openings and variants', () {
+      final sicilian = ChessEngine();
+      playAlgebraic(sicilian, 'e2', 'e4');
+      playAlgebraic(sicilian, 'c7', 'c5');
+      expect(sicilian.detectOpeningOrPhase(), 'Sicilian Defense');
+
+      final koth = ChessEngine(variant: ChessVariant.kingOfTheHill);
+      expect(koth.detectOpeningOrPhase(), contains('King of the Hill'));
+
+      final freestyle = ChessEngine(variant: ChessVariant.freestyle);
+      expect(freestyle.detectOpeningOrPhase(), contains('Freestyle'));
     });
 
     test('all 6 tactics puzzles solve cleanly with Mate-in-1', () {
@@ -314,7 +381,7 @@ void main() {
 
       await ChessLevelProgress.recordLevelWin(1, 3, preferences: prefs);
       await ChessLevelProgress.recordLevelWin(1, 1, preferences: prefs);
-      await ChessLevelProgress.recordLevelWin(2, 2, preferences: prefs);
+      await ChessLevelProgress.recordLevelWin(7, 2, preferences: prefs);
       await ChessLevelProgress.recordPuzzleSolved(
         'p1_back_rank',
         preferences: prefs,
@@ -322,14 +389,14 @@ void main() {
 
       final loaded = await ChessLevelProgress.load(prefs);
       expect(loaded.levelStars[1], 3);
-      expect(loaded.levelStars[2], 2);
+      expect(loaded.levelStars[7], 2);
       expect(loaded.solvedPuzzles, contains('p1_back_rank'));
     });
   });
 
   group('Chess UI & multi-viewport widget tests', () {
     testWidgets(
-      'Home Hub opens ChessModeSelectorScreen and launches ChessBoardScreen without Banner Ad',
+      'Home Hub opens ChessModeSelectorScreen with 7 levels & variants and launches board without Banner Ad',
       (tester) async {
         final services = await buildServices();
 
@@ -348,20 +415,39 @@ void main() {
         await tester.tap(find.text('Chess'));
         await tester.pumpAndSettle();
 
+        expect(
+          find.byKey(const ValueKey('chess_variant_classic')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('chess_variant_kingOfTheHill')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('chess_variant_freestyle')),
+          findsOneWidget,
+        );
         expect(find.byKey(const ValueKey('chess_level_1')), findsOneWidget);
-        expect(find.byKey(const ValueKey('chess_level_6')), findsOneWidget);
         expect(
           find.byKey(const ValueKey('chess_timer_untimed')),
           findsOneWidget,
         );
 
-        final pnpBtn = find.byKey(const ValueKey('chess_start_pnp_button'));
         final selectorScrollable = find
             .descendant(
               of: find.byType(ChessModeSelectorScreen),
               matching: find.byType(Scrollable),
             )
             .first;
+        final lvl7 = find.byKey(const ValueKey('chess_level_7'));
+        await tester.scrollUntilVisible(
+          lvl7,
+          250,
+          scrollable: selectorScrollable,
+        );
+        expect(lvl7, findsOneWidget);
+
+        final pnpBtn = find.byKey(const ValueKey('chess_start_pnp_button'));
         await tester.scrollUntilVisible(
           pnpBtn,
           300,
@@ -373,7 +459,99 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const ValueKey('chess_sq_e2')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('chess_board_surface')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('chess_opening_badge')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('chess_threat_toggle')),
+          findsOneWidget,
+        );
         expect(find.byType(AdBannerSlot), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Unified pointer supports wobbly tap, instant commit, smooth drag, King-onto-Rook castling & Threat Radar',
+      (tester) async {
+        final services = await buildServices();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ChessBoardScreen.passAndPlay(
+              profileService: services.profileService,
+              whiteName: 'Alice',
+              blackName: 'Bob',
+              timeControl: ChessTimeControls.untimed,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Wobbly tap on e2 (10px thumb jitter inside square) keeps e2 selected!
+        final e2Center = tester.getCenter(
+          find.byKey(const ValueKey('chess_sq_e2')),
+        );
+        final gesture = await tester.startGesture(e2Center);
+        await tester.pump();
+        await gesture.moveBy(const Offset(10, 4));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        // Single pointer-down on e4 immediately commits e2->e4.
+        await tester.tap(find.byKey(const ValueKey('chess_sq_e4')));
+        await tester.pumpAndSettle();
+        expect(find.text("King's Pawn"), findsOneWidget);
+
+        // Toggle Threat Radar cleanly.
+        await tester.tap(find.byKey(const ValueKey('chess_threat_toggle')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('chess_threat_toggle')));
+        await tester.pumpAndSettle();
+
+        // 2. Smooth drag-and-drop Black knight g8->f6 in one continuous gesture.
+        final g8Center = tester.getCenter(
+          find.byKey(const ValueKey('chess_sq_g8')),
+        );
+        final f6Center = tester.getCenter(
+          find.byKey(const ValueKey('chess_sq_f6')),
+        );
+        final drag = await tester.startGesture(g8Center);
+        await tester.pump();
+        await drag.moveTo(f6Center);
+        await tester.pump();
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Nf6'), findsOneWidget);
+
+        // 3. King-onto-own-Rook shortcut castles kingside (e1 -> h1).
+        final castleEngine = ChessEngine(
+          fen: '4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1',
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ChessBoardScreen.passAndPlay(
+              key: const ValueKey('castle_board'),
+              profileService: services.profileService,
+              whiteName: 'King',
+              blackName: 'Rook',
+              timeControl: ChessTimeControls.untimed,
+              initialEngine: castleEngine,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('chess_sq_e1')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('chess_sq_h1')));
+        await tester.pumpAndSettle();
+        expect(castleEngine.moveHistory.last.san, 'O-O');
       },
     );
 
@@ -550,7 +728,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
 
-          // Chess Board (untimed)
+          // Chess Board (untimed King of the Hill)
           await tester.pumpWidget(
             MaterialApp(
               home: ChessBoardScreen.passAndPlay(
@@ -558,18 +736,19 @@ void main() {
                 whiteName: 'Alpha',
                 blackName: 'Omega',
                 timeControl: ChessTimeControls.untimed,
+                variant: ChessVariant.kingOfTheHill,
               ),
             ),
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
 
-          // Chess Board (timed)
+          // Chess Board (timed Blitz vs Level 7 Apex Overlord)
           await tester.pumpWidget(
             MaterialApp(
               home: ChessBoardScreen.vsAi(
                 profileService: services.profileService,
-                level: ChessLevels.all.first,
+                level: ChessLevels.byNumber(7),
                 humanColor: ChessColor.white,
                 timeControl: ChessTimeControls.byId('blitz_3_2'),
               ),

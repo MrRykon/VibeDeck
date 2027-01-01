@@ -51,7 +51,7 @@ Test **VibeDeck** on your phone before publishing to Google Play or the App Stor
 - **Try It Anytime:** Tap **Simulate App Reinstall** inside **Profile & Stats** to preview the reinstall detection & recovery flow right away.
 
 ### Standout Party Features
-- **Chess — 6 AI Levels, Optional Timers & Tactics (`lib/games/chess_game.dart`):** Full 8×8 rules (castling, en passant, promotions, checkmate/stalemate/threefold/50-move/insufficient-material draw detection), 6 progressive Neon AI levels (`VoltPawn ~500 Elo` → `Grandmaster Nova ~2100 Elo`), optional chess clocks (`∞ Untimed`, `1m Bullet`, `3+2 Blitz`, `5m Blitz`, `10+5 Rapid` with pause & increment), 6 Mate-in-1 Tactics Puzzles, 2-player Pass & Play with optional Auto-Flip, custom 2D neon-cartoon vector pieces, 4 switchable board themes, Eval Bar, Hints, Undo, SAN move log, and offline local mastery (`vibedeck_chess_levels_v1`, never mutating online Party Room points).
+- **Chess — 7 AI Levels, Cyber-Arena Table & Variants (`lib/games/chess_game.dart`):** Full 8×8 rules (castling, King-onto-Rook castling, en passant, promotions, draw detection), **zero-miss unified tap/drag + premove engine** (with thumb-wobble forgiveness), **7 progressive Neon AI levels** (`VoltPawn ~500 Elo` → **`Apex Overlord ~2450 Elo`** with iterative deepening, quiescence search, expanded opening book & endgame mop-up), **3 play variants** (`Classic`, `King of the Hill`, `Freestyle`), optional chess clocks (`∞ Untimed`, `1m Bullet`, `3+2 Blitz`, `5m Blitz`, `10+5 Rapid` with pause & increment), 3D Cyber-Arena table bezel, 5 board themes (incl. `Crimson Apex`), Live Opening/Phase Detector, Tactical Threat Radar, Momentum Combos, last-move vector beam, 8-shard capture bursts, Live SAN Move Ticker, 6 Mate-in-1 Tactics Puzzles, and offline local mastery (`vibedeck_chess_levels_v1`, never mutating online Party Room points).
 - **Expanded Grand Arena Dominoes Table:** Larger neon felt tabletop painted with diamond weave, inlaid stitched border, glowing corner rivets, center domino medallion watermark, slim side seat rails, and a collapsible taunt bar (`💬`).
 - **Turn-Only Pop-Up / Auto-Hide Hands:** Inactive players' and bots' domino racks stay tucked away so the table breathes bigger — hands automatically **pop up** only on that player's/bot's active turn (with a manual `🔽`/`🔼` tray toggle for human players).
 - **Shrunk Placed Tiles, Shrink-Settle & Zoom Modes:** Placed dominoes smoothly taper and shrink down onto the felt (`1.24× → 1.0×` settle bounce) for extra flow and space — switch live between `🔍 AUTO`, `🔍 MINI`, and `🔍 COZY` table zoom.
@@ -93,7 +93,7 @@ Thick **3px rounded cartoon borders**, crisp hard offset shadows, tactile bouncy
 ### Game Lineup (1 File Per Game)
 Every game is self-contained inside its own file under `lib/games/`:
 1. **Dominoes** (`lib/games/dominoes_game.dart`) — **Active / Playable** (Classic Double-Six, 28 tiles, 2–4 players, Pass & Play, Solo vs Neon Bots & Party Rooms)
-2. **Chess** (`lib/games/chess_game.dart`) — **Active / Playable** (8×8 Chess, 6 Neon AI levels, optional timers, 6 Mate-in-1 Tactics Puzzles & 2P Pass & Play)
+2. **Chess** (`lib/games/chess_game.dart`) — **Active / Playable** (Cyber-Arena Chess, 7 Neon AI levels up to Apex Overlord, 3 variants, optional timers & 6 Tactics Puzzles)
 3. **Charades** (`lib/games/charades_game.dart`) — **Locked** (built-in decks: *Family Fun*, *Party Chaos*, *Movie Magic*, *Speed Actions*)
 4. **Never Have I Ever** (`lib/games/never_have_i_ever_game.dart`) — **Locked** (built-in decks: *Family Night*, *Party Mix*, *Spicy Hot*, *Travel Tales*)
 5. **Trivia** (`lib/games/trivia_game.dart`) — **Locked** (built-in decks: *Pop Culture*, *Movies & TV*, *Science & Tech*, *Music Clash* with answers)
@@ -188,7 +188,7 @@ lib/
 ├── games/
 │   ├── game_definition.dart         # Shared VibeGameDefinition contract
 │   ├── dominoes_game.dart           # Active: 4-sided tabletop, flight animations, 2v2, Target, Hints & Bots
-│   ├── chess_game.dart              # Active: 8×8 Chess, 6 AI levels, optional timers, tactics & neon pieces
+│   ├── chess_game.dart              # Active: Cyber-Arena Chess, 7 AI levels, variants, radar & timers
 │   ├── charades_game.dart           # Locked: Acid Lime themed prompt decks
 │   ├── never_have_i_ever_game.dart  # Locked: Hot Magenta themed prompt decks
 │   └── trivia_game.dart             # Locked: Warm Gold trivia decks with answers
@@ -225,7 +225,7 @@ assets/
 firebase/
 └── database.rules.json              # Spark-tier RTDB rules & indexes
 test/
-├── chess_game_test.dart             # Chess rules, AI levels, tactics, timers & multi-viewport tests
+├── chess_game_test.dart             # Chess rules, 7 AI levels, variants, pointer/drag & viewport tests
 ├── dominoes_engine_test.dart        # Double-Six, seats, orientation, 2v2 teams, Target, Hints & Bots
 ├── home_and_dominoes_widget_test.dart # 4-sided 360x780, flying tile, Welcome, Spin & Toolkit tests
 ├── profile_and_decks_test.dart      # Scoring rule, DeviceVault, felt themes, ranks & RTDB tests

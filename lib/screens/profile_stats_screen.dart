@@ -569,7 +569,7 @@ class _ProfileStatsScreenState extends State<ProfileStatsScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            '6 Neon AI levels, optional clocks & tactics — tracked locally without affecting online Party Room trophy points.',
+            '7 Neon AI levels, variants, optional clocks & tactics — tracked locally without affecting online Party Room trophy points.',
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
